@@ -8,7 +8,7 @@ import { Heading, Body, Label, Button, Card, Divider } from "../../src/ui";
 import api from "../../src/api";
 
 export default function ProfileTab() {
-  const { user, theme, logout, themePref, setThemePref, refreshUser } = useAuth();
+  const { user, theme, logout, themeKey, availableThemes, setThemeKey, refreshUser } = useAuth();
   const router = useRouter();
   const [partner, setPartner] = useState<any>(null);
   const [prefs, setPrefs] = useState({ fav_food: "", fav_color: "", comfort_zones: "", important_dates: "" });
@@ -104,17 +104,24 @@ export default function ProfileTab() {
 
         <Card style={{ marginTop: 14 }}>
           <Label>Appearance</Label>
-          <View style={{ flexDirection: "row", marginTop: 10, gap: 8 }}>
-            {(["light", "dark", "system"] as const).map((t) => (
-              <TouchableOpacity
-                key={t}
-                onPress={() => setThemePref(t)}
-                testID={`theme-${t}`}
-                style={{ flex: 1, paddingVertical: 10, borderRadius: 9999, borderWidth: 1.5, borderColor: themePref === t ? theme.colors.primary : theme.colors.border, backgroundColor: themePref === t ? theme.colors.primary : "transparent", alignItems: "center" }}
-              >
-                <Body style={{ color: themePref === t ? "#FFF" : theme.colors.text, fontSize: 13, fontWeight: "600", textTransform: "capitalize" }}>{t}</Body>
-              </TouchableOpacity>
-            ))}
+          <Body muted style={{ marginTop: 4, marginBottom: 10, fontSize: 12 }}>Choose a palette that suits your mood.</Body>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {(["light_premium", "dark_elegant", "romantic", "minimal"] as const).filter((t) => availableThemes.includes(t)).map((t) => {
+              const labels: Record<string, string> = {
+                light_premium: "Light Premium", dark_elegant: "Dark Elegant", romantic: "Romantic", minimal: "Minimal",
+              };
+              const active = themeKey === t;
+              return (
+                <TouchableOpacity
+                  key={t}
+                  onPress={() => setThemeKey(t)}
+                  testID={`theme-${t}`}
+                  style={{ paddingVertical: 10, paddingHorizontal: 14, borderRadius: 9999, borderWidth: 1.5, borderColor: active ? theme.colors.primary : theme.colors.border, backgroundColor: active ? theme.colors.primary : "transparent" }}
+                >
+                  <Body style={{ color: active ? "#FFF" : theme.colors.text, fontSize: 12, fontWeight: "600" }}>{labels[t]}</Body>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </Card>
 

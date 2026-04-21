@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 3 backend tests for NEW endpoints (Store, Orders, Themes, Admin Themes/Products/Orders, RBAC). 27/27 tests passed (100%). All new iteration 3 features work correctly: product seeding (12 items across decks/gifts/wellness), server-side order total calculation, auto-unlock of deck when deck-product ordered, public /api/themes + admin theme CRUD with validation (invalid default -> 400, default auto-added to enabled), admin products + admin orders (with user_name/user_email join + status patch reflected to user), non-admin 403 on all admin routes. Regression: demo login + /api/decks still pass.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "GET /api/themes",
+        "issue": "Endpoint is inside api_router which has no auth-gating Depends; this is intentional (public), but route is not documented as public in test_credentials.md. Works fine, just worth noting for frontend/public theme bootstrap."
+      },
+      {
+        "endpoint": "POST /api/orders",
+        "issue": "Quantity is clamped server-side to [1,10] silently without telling client; consider returning a warning field or 400 when qty>10 so the UI can show a clear message."
+      },
+      {
+        "endpoint": "POST /api/orders (deck auto-unlock)",
+        "issue": "When same deck product ordered twice, unlocked_deck_ids correctly de-dupes via set(); but if user already owns deck via subscription tier, the unlock is still written redundantly. Not a bug, just redundant write."
+      }
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_store_orders_themes.py",
+    "/app/test_reports/pytest/pytest_iter3.xml"
+  ],
+  "action_items": [
+    "None required. All 27 new-endpoint tests pass. Main agent may proceed to frontend integration.",
+    "OPTIONAL: Consider surfacing quantity-clamp to client (return 400 if qty>10 instead of silent clamp).",
+    "OPTIONAL: Document that GET /api/themes is public (no auth) so frontend can call it pre-login for splash/landing theme."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now ~1530 lines — significantly exceeds 700 LOC guideline. Split into routers: /routers/store.py, /routers/orders.py, /routers/themes.py, /routers/admin_*.py.",
+    "Duplicated pattern: ProductIn used for BOTH create and PATCH — PATCH should use a partial model (all Optional) so admins don't have to resend every field. Currently `admin_products_update` replaces the entire doc, which is fine but error-prone.",
+    "OrderCreateIn accepts shipping_address as arbitrary dict (no Pydantic model). Recommend a ShippingAddress model with street/city/state/pincode/phone for validation.",
+    "Admin orders list does a user lookup per-order in a Python loop (N+1 query). For larger order volumes, use aggregate $lookup or batch find({id: {$in: [...]}}) to reduce round-trips.",
+    "Store/product seed block is ~35 lines inline inside on_startup — extract to a seed_store_products() helper and a seeds/ module.",
+    "No index on orders.status or products.is_active — acceptable at current scale but worth adding if admin order list grows.",
+    "Theme validation: admin_themes_set accepts empty enabled list (then appends default). Consider requiring at least 1 theme explicitly in the body to avoid accidental wipe."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_store_orders_themes.py (created, 27 tests, all passing)"
+  ],
+  "success_rate": {"backend": "100% (27/27)", "frontend": "not tested (backend-only run per request)"},
+  "seed_data_creation": "Test suite creates ~3 ephemeral signup users per run with 'TEST_iter3_*@example.com' and 'TEST_deckorder_*@example.com' patterns. One TEST_AdminProduct is created and deleted within test_admin_create_patch_delete. Demo user (partnera@kamoraa.com) is used read-only for regression. Module-scoped autouse teardown restores /admin/themes to {default_theme:'light_premium', enabled:[all 4 keys]} to avoid pollution. Verified post-run: GET /api/themes returns default='light_premium' + all 4 enabled.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 3 new endpoints (store/orders/themes/admin_products/admin_orders) are fully green — 27/27 passing. Next iteration can skip these and focus on NEW changes only. Theme settings MUST be reset to {default:'light_premium', enabled:[all 4]} at teardown (the fixture in test_store_orders_themes.py handles this). Fresh signup users are used for order tests to avoid polluting demo user's unlocked_deck_ids. BASE_URL from EXPO_PUBLIC_BACKEND_URL env or fallback to https://love-moments-42.preview.emergentagent.com. Previous iterations: iter2 had 1 open bug (stripe/status 500 on unpaid session) — not re-checked here as out of scope for iter3. Admin login is POST /api/auth/admin-login with {username:'Admin', password:'Admin@1a'}, NOT /api/auth/login.",
+  "rca_of_issue": "No unresolved issues in iteration 3."
+}

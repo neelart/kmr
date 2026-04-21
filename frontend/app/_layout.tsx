@@ -3,6 +3,7 @@ import { Stack } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { AuthProvider, useAuth } from "../src/auth";
+import { CartProvider } from "../src/cart";
 import { View } from "react-native";
 
 function Inner() {
@@ -19,7 +20,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <Inner />
+        <CartProvider>
+          <Inner />
+        </CartProvider>
       </AuthProvider>
     </SafeAreaProvider>
   );

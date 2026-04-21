@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useCallback } from "react";
-import { View, ScrollView, TouchableOpacity, Image } from "react-native";
+import React, { useEffect, useState, useCallback, useRef } from "react";
+import { View, ScrollView, TouchableOpacity, Animated, Easing } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -13,10 +13,13 @@ export default function DeckDetail() {
   const router = useRouter();
   const [deck, setDeck] = useState<any>(null);
   const [idx, setIdx] = useState(0);
-  const [revealed, setRevealed] = useState(false);
+  const [flipped, setFlipped] = useState(false);
   const [viewAs, setViewAs] = useState<"me" | "partner">("me");
   const [err, setErr] = useState("");
   const [limitReached, setLimitReached] = useState(false);
+  const [skippedIds, setSkippedIds] = useState<string[]>([]);
+
+  const flipAnim = useRef(new Animated.Value(0)).current;
 
   const load = useCallback(async () => {
     try {
@@ -27,11 +30,21 @@ export default function DeckDetail() {
 
   useEffect(() => { load(); }, [load]);
 
+  const doFlip = (to: boolean) => {
+    setFlipped(to);
+    Animated.timing(flipAnim, {
+      toValue: to ? 1 : 0,
+      duration: 380,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  };
+
   const shuffle = () => {
     if (!deck?.cards?.length) return;
     const next = Math.floor(Math.random() * deck.cards.length);
     setIdx(next);
-    setRevealed(false);
+    doFlip(false);
     setViewAs("me");
   };
 
@@ -40,14 +53,22 @@ export default function DeckDetail() {
     try {
       await api.post("/activities", { card_id: card.id, action });
       setLimitReached(false);
+      if (action === "skipped") setSkippedIds((ids) => ids.includes(card.id) ? ids : [...ids, card.id]);
     } catch (e: any) {
       if (e?.response?.status === 402) setLimitReached(true);
     }
   };
 
   const reveal = async () => {
-    setRevealed(true);
+    doFlip(true);
     await logAction("played");
+  };
+
+  const revisitSkipped = () => {
+    if (!skippedIds.length) return;
+    const first = skippedIds[0];
+    const i = deck?.cards?.findIndex((c: any) => c.id === first);
+    if (i >= 0) { setIdx(i); doFlip(false); setSkippedIds(skippedIds.slice(1)); }
   };
 
   if (!deck) return <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} />;
@@ -56,6 +77,11 @@ export default function DeckDetail() {
   const roleIsA = user?.role !== "partner_b";
   const myContent = roleIsA ? card?.partner_a_content : card?.partner_b_content;
   const partnerContent = roleIsA ? card?.partner_b_content : card?.partner_a_content;
+
+  const frontRotate = flipAnim.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] });
+  const backRotate = flipAnim.interpolate({ inputRange: [0, 1], outputRange: ["180deg", "360deg"] });
+  const frontOpacity = flipAnim.interpolate({ inputRange: [0, 0.5, 0.51, 1], outputRange: [1, 1, 0, 0] });
+  const backOpacity = flipAnim.interpolate({ inputRange: [0, 0.49, 0.5, 1], outputRange: [0, 0, 1, 1] });
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={["top"]}>
@@ -74,26 +100,47 @@ export default function DeckDetail() {
           <Card style={{ marginTop: 20 }}><Body>No cards yet.</Body></Card>
         ) : (
           <>
-            <Card style={{ marginTop: 22, minHeight: 340, justifyContent: "center", backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border }} testID="deck-card">
-              <Label>{deck.name} · {idx + 1}</Label>
-              <Heading size="lg" style={{ marginTop: 10, fontStyle: "italic" }}>{card.title}</Heading>
-              <Body muted style={{ marginTop: 10, fontSize: 15, lineHeight: 22 }}>{card.instruction}</Body>
+            {/* Flip card */}
+            <View style={{ marginTop: 24, height: 380 }}>
+              <Animated.View
+                pointerEvents={flipped ? "none" : "auto"}
+                style={{
+                  position: "absolute", width: "100%", height: "100%",
+                  transform: [{ perspective: 1000 }, { rotateY: frontRotate }],
+                  opacity: frontOpacity,
+                  backfaceVisibility: "hidden" as any,
+                }}
+              >
+                <TouchableOpacity activeOpacity={0.9} onPress={reveal} testID="card-flip-front" style={{ flex: 1, backgroundColor: theme.colors.primary, borderRadius: 20, padding: 26, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.colors.primary }}>
+                  <Label style={{ color: theme.colors.gold }}>{deck.name} · {idx + 1}</Label>
+                  <Heading size="xl" style={{ color: "#FFF", marginTop: 18, textAlign: "center", fontStyle: "italic", lineHeight: 44 }}>{card.title}</Heading>
+                  <View style={{ marginTop: 24, flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Ionicons name="finger-print" size={16} color={theme.colors.gold} />
+                    <Body style={{ color: theme.colors.goldSubtle, fontSize: 12, letterSpacing: 2, textTransform: "uppercase" }}>Tap to flip</Body>
+                  </View>
+                </TouchableOpacity>
+              </Animated.View>
 
-              {!revealed ? (
-                <>
-                  <View style={{ height: 24 }} />
-                  <Button title="Reveal your role" onPress={reveal} testID="card-reveal" />
-                  <Body muted style={{ fontSize: 12, marginTop: 10, textAlign: "center" }}>Tap to see the version for your role.</Body>
-                </>
-              ) : (
-                <>
-                  <View style={{ marginTop: 22, backgroundColor: theme.colors.primary, borderRadius: 14, padding: 18 }} testID="card-role-content">
+              <Animated.View
+                pointerEvents={flipped ? "auto" : "none"}
+                style={{
+                  position: "absolute", width: "100%", height: "100%",
+                  transform: [{ perspective: 1000 }, { rotateY: backRotate }],
+                  opacity: backOpacity,
+                  backfaceVisibility: "hidden" as any,
+                }}
+              >
+                <TouchableOpacity activeOpacity={0.95} onPress={() => doFlip(false)} testID="card-flip-back" style={{ flex: 1, backgroundColor: theme.colors.surface, borderRadius: 20, padding: 24, borderWidth: 1, borderColor: theme.colors.border }}>
+                  <Label>Instruction</Label>
+                  <Body style={{ marginTop: 10, fontSize: 15, lineHeight: 22 }}>{card.instruction}</Body>
+
+                  <View style={{ marginTop: 18, backgroundColor: theme.colors.primary, borderRadius: 14, padding: 16 }} testID="card-role-content">
                     <Label style={{ color: theme.colors.gold }}>
                       {viewAs === "me"
                         ? roleIsA ? "For Partner A (you)" : "For Partner B (you)"
                         : roleIsA ? "For Partner B" : "For Partner A"}
                     </Label>
-                    <Body style={{ color: "#FFF", marginTop: 10, fontSize: 16, lineHeight: 24 }}>
+                    <Body style={{ color: "#FFF", marginTop: 8, fontSize: 14, lineHeight: 22 }}>
                       {viewAs === "me" ? myContent : partnerContent}
                     </Body>
                   </View>
@@ -103,14 +150,15 @@ export default function DeckDetail() {
                     testID="card-toggle-role"
                     style={{ marginTop: 12, alignSelf: "center", flexDirection: "row", alignItems: "center" }}
                   >
-                    <Ionicons name="swap-horizontal" size={16} color={theme.colors.primary} />
-                    <Body style={{ color: theme.colors.primary, marginLeft: 6, fontSize: 13 }}>
+                    <Ionicons name="swap-horizontal" size={14} color={theme.colors.primary} />
+                    <Body style={{ color: theme.colors.primary, marginLeft: 6, fontSize: 12 }}>
                       {viewAs === "me" ? "Preview partner's role" : "Back to your role"}
                     </Body>
                   </TouchableOpacity>
-                </>
-              )}
-            </Card>
+                  <Body muted style={{ textAlign: "center", fontSize: 11, marginTop: 8 }}>Tap card to flip back</Body>
+                </TouchableOpacity>
+              </Animated.View>
+            </View>
 
             {limitReached ? (
               <Card style={{ marginTop: 14, backgroundColor: theme.colors.goldSubtle, borderColor: theme.colors.gold }} testID="limit-card">
@@ -126,7 +174,10 @@ export default function DeckDetail() {
               <Button title="Save" variant="outline" onPress={() => logAction("saved")} style={{ flex: 1 }} testID="card-save" />
               <Button title="Mark done" onPress={() => { logAction("done"); shuffle(); }} style={{ flex: 1 }} testID="card-done" />
             </View>
-            <Button title="Shuffle next" variant="ghost" onPress={shuffle} style={{ marginTop: 10 }} testID="card-shuffle" />
+            <Button title={`Shuffle cards (${deck.cards.length})`} variant="gold" onPress={shuffle} style={{ marginTop: 12 }} testID="card-shuffle" />
+            {skippedIds.length > 0 ? (
+              <Button title={`Revisit skipped (${skippedIds.length})`} variant="ghost" onPress={revisitSkipped} style={{ marginTop: 8 }} testID="card-revisit-skipped" />
+            ) : null}
           </>
         )}
 

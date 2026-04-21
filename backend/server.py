@@ -363,6 +363,59 @@ async def on_startup():
     await db.payment_transactions.create_index("session_id")
     await db.payment_transactions.create_index("user_id")
     await db.app_settings.create_index("key", unique=True)
+    await db.products.create_index("id", unique=True)
+    await db.products.create_index("category")
+    await db.orders.create_index("id", unique=True)
+    await db.orders.create_index("user_id")
+
+    # Seed store products (idempotent)
+    if await db.products.count_documents({}) == 0:
+        store_seed = [
+            # Decks — digital codes linked to existing decks
+            {"name": "Blooming Deck · Physical", "category": "decks", "description": "Starter physical deck with 20 cards to nurture emotional bonding.", "price_inr": 799, "deck_slug": "blooming",
+             "image_url": "https://images.pexels.com/photos/7723477/pexels-photo-7723477.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"},
+            {"name": "Romance Deck · Physical", "category": "decks", "description": "40 cards for deeper romantic rituals, includes digital unlock.", "price_inr": 1199, "deck_slug": "romance",
+             "image_url": "https://images.unsplash.com/photo-1774814318335-2862c91a8bd4?auto=format&fit=crop&w=800&q=80"},
+            {"name": "Passion Deck · Physical", "category": "decks", "description": "Tasteful invitations for guided intimacy, 40 cards.", "price_inr": 1499, "deck_slug": "passion", "is_premium": True,
+             "image_url": "https://images.unsplash.com/photo-1614992528406-ea2dd88ea7bc?auto=format&fit=crop&w=800&q=80"},
+            {"name": "Kamasutra Deck · Premium", "category": "decks", "description": "Premium mindful intimacy experiences, 60 cards + silk pouch.", "price_inr": 2499, "deck_slug": "kamasutra", "is_premium": True,
+             "image_url": "https://images.unsplash.com/photo-1647104568641-bd427704384c?auto=format&fit=crop&w=800&q=80"},
+            # Gifts
+            {"name": "Keepsake Love Note", "category": "gifts", "description": "A handwritten note on cotton paper. Add your message.", "price_inr": 499, "customizable": True,
+             "image_url": "https://images.unsplash.com/photo-1516981879613-9f5da904015f?auto=format&fit=crop&w=800&q=80"},
+            {"name": "Ritual Couple Kit", "category": "gifts", "description": "Curated set: two stemless glasses, coaster, ritual card.", "price_inr": 2199,
+             "image_url": "https://images.unsplash.com/photo-1544510806-dd8835a68c66?auto=format&fit=crop&w=800&q=80"},
+            {"name": "Anniversary Box", "category": "gifts", "description": "Anniversary hamper with candle, oil, and date-night prompts.", "price_inr": 2999, "customizable": True,
+             "image_url": "https://images.unsplash.com/photo-1513885535751-8b9238bd345a?auto=format&fit=crop&w=800&q=80"},
+            {"name": "Handwritten Card Set", "category": "gifts", "description": "Set of 5 handwritten gratitude cards.", "price_inr": 399, "customizable": True,
+             "image_url": "https://images.unsplash.com/photo-1549301858-bdaf71a8e097?auto=format&fit=crop&w=800&q=80"},
+            # Wellness
+            {"name": "Rose & Sandalwood Candle", "category": "wellness", "description": "12-hour soy candle for slow, intentional evenings.", "price_inr": 899,
+             "image_url": "https://images.unsplash.com/photo-1601295928700-2d1d5a45bea9?auto=format&fit=crop&w=800&q=80"},
+            {"name": "Jasmine Massage Oil", "category": "wellness", "description": "100ml cold-pressed oil with essential jasmine.", "price_inr": 649,
+             "image_url": "https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?auto=format&fit=crop&w=800&q=80"},
+            {"name": "Herbal Wellness Tea", "category": "wellness", "description": "Calming chamomile + rose blend, 30 servings.", "price_inr": 549,
+             "image_url": "https://images.unsplash.com/photo-1597318985067-e50d2b8a16d6?auto=format&fit=crop&w=800&q=80"},
+            {"name": "Breathwork Journal", "category": "wellness", "description": "30-day guided breathwork journal for couples.", "price_inr": 749,
+             "image_url": "https://images.unsplash.com/photo-1544816565-aa8c1166648f?auto=format&fit=crop&w=800&q=80"},
+        ]
+        for s in store_seed:
+            doc = {
+                "id": str(uuid.uuid4()),
+                "name": s["name"],
+                "category": s["category"],
+                "description": s["description"],
+                "price_inr": float(s["price_inr"]),
+                "image_url": s.get("image_url", ""),
+                "is_active": True,
+                "stock": 100,
+                "is_premium": s.get("is_premium", False),
+                "customizable": s.get("customizable", False),
+                "deck_slug": s.get("deck_slug"),
+                "created_at": now_utc().isoformat(),
+            }
+            await db.products.insert_one(doc)
+        logger.info("Seeded store products.")
 
     # Seed demo couple (Partner A + Partner B, pre-linked) with password Admin@1a
     a = await db.users.find_one({"email": DEMO_A_EMAIL})
@@ -1031,6 +1084,218 @@ class RazorpaySettingsIn(BaseModel):
     key_id: str = ""
     key_secret: str = ""
     enabled: bool = False
+
+
+# -------- Store / Products --------
+PRODUCT_CATEGORIES = ["decks", "gifts", "wellness"]
+
+
+class ProductIn(BaseModel):
+    name: str
+    category: Literal["decks", "gifts", "wellness"]
+    description: str = ""
+    price_inr: float
+    image_url: str = ""
+    is_active: bool = True
+    stock: int = 100
+    is_premium: bool = False
+    customizable: bool = False
+    deck_slug: Optional[str] = None  # optional: link digital deck
+
+
+class OrderItemIn(BaseModel):
+    product_id: str
+    quantity: int = 1
+    custom_message: Optional[str] = None
+
+
+class OrderCreateIn(BaseModel):
+    items: List[OrderItemIn]
+    shipping_address: Optional[dict] = None
+    payment_method: Literal["stripe", "razorpay", "cod"] = "cod"
+
+
+class OrderStatusIn(BaseModel):
+    status: Literal["processing", "shipped", "delivered", "cancelled"]
+
+
+@api.get("/store/products")
+async def store_products(category: Optional[str] = None, user: dict = Depends(get_current_user)):
+    q: dict = {"is_active": True}
+    if category and category in PRODUCT_CATEGORIES:
+        q["category"] = category
+    items = []
+    async for p in db.products.find(q).sort("category", 1):
+        items.append(sanitize(p))
+    return {"products": items, "categories": PRODUCT_CATEGORIES}
+
+
+@api.get("/store/products/{product_id}")
+async def store_product(product_id: str, user: dict = Depends(get_current_user)):
+    p = await db.products.find_one({"id": product_id, "is_active": True})
+    if not p:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return {"product": sanitize(p)}
+
+
+@api.post("/orders")
+async def create_order(body: OrderCreateIn, user: dict = Depends(get_current_user)):
+    if not body.items:
+        raise HTTPException(status_code=400, detail="Cart is empty")
+    # Server-side pricing
+    total = 0.0
+    items_full: List[dict] = []
+    for it in body.items:
+        p = await db.products.find_one({"id": it.product_id, "is_active": True})
+        if not p:
+            raise HTTPException(status_code=400, detail=f"Product unavailable: {it.product_id}")
+        qty = max(1, min(int(it.quantity), 10))
+        line_total = float(p["price_inr"]) * qty
+        total += line_total
+        items_full.append({
+            "product_id": p["id"],
+            "name": p["name"],
+            "category": p["category"],
+            "price_inr": float(p["price_inr"]),
+            "quantity": qty,
+            "line_total": line_total,
+            "custom_message": (it.custom_message or "")[:240] if p.get("customizable") else "",
+            "image_url": p.get("image_url", ""),
+            "deck_slug": p.get("deck_slug"),
+        })
+    oid = str(uuid.uuid4())
+    order = {
+        "id": oid,
+        "user_id": user["id"],
+        "items": items_full,
+        "total": total,
+        "status": "processing",
+        "payment_method": body.payment_method,
+        "payment_status": "pending" if body.payment_method != "cod" else "cod_pending",
+        "shipping_address": body.shipping_address or {},
+        "created_at": now_utc().isoformat(),
+        "updated_at": now_utc().isoformat(),
+    }
+    await db.orders.insert_one(order)
+    # Auto-unlock any digital-deck products in this order (decks category)
+    for item in items_full:
+        if item.get("category") == "decks" and item.get("deck_slug"):
+            deck = await db.decks.find_one({"slug": item["deck_slug"]})
+            if deck:
+                unlocked = set(user.get("unlocked_deck_ids", []) or [])
+                unlocked.add(deck["id"])
+                await db.users.update_one({"id": user["id"]}, {"$set": {"unlocked_deck_ids": list(unlocked)}})
+    return {"order": sanitize(order)}
+
+
+@api.get("/orders")
+async def list_my_orders(user: dict = Depends(get_current_user)):
+    items = []
+    async for o in db.orders.find({"user_id": user["id"]}).sort("created_at", -1):
+        items.append(sanitize(o))
+    return {"orders": items}
+
+
+@api.get("/orders/{order_id}")
+async def get_my_order(order_id: str, user: dict = Depends(get_current_user)):
+    o = await db.orders.find_one({"id": order_id, "user_id": user["id"]})
+    if not o:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return {"order": sanitize(o)}
+
+
+# -------- Themes --------
+THEME_DEFS = [
+    {"key": "light_premium", "name": "Light Premium", "description": "Warm cream with burgundy + gold (default)"},
+    {"key": "dark_elegant", "name": "Dark Elegant", "description": "Deep night with champagne gold"},
+    {"key": "romantic", "name": "Romantic", "description": "Soft blush pink with rose accents"},
+    {"key": "minimal", "name": "Minimal Modern", "description": "Crisp neutrals with subtle ink"},
+]
+
+
+async def _get_theme_settings() -> dict:
+    doc = await db.app_settings.find_one({"key": "themes"})
+    if not doc:
+        return {"default_theme": "light_premium", "enabled": [t["key"] for t in THEME_DEFS]}
+    return {"default_theme": doc.get("default_theme", "light_premium"), "enabled": doc.get("enabled", [t["key"] for t in THEME_DEFS])}
+
+
+@api.get("/themes")
+async def list_themes():
+    settings = await _get_theme_settings()
+    return {"themes": THEME_DEFS, "default_theme": settings["default_theme"], "enabled": settings["enabled"]}
+
+
+class ThemeSettingsIn(BaseModel):
+    default_theme: str
+    enabled: List[str]
+
+
+@api.get("/admin/themes")
+async def admin_themes_get(user: dict = Depends(require_admin)):
+    settings = await _get_theme_settings()
+    return {"themes": THEME_DEFS, **settings}
+
+
+@api.put("/admin/themes")
+async def admin_themes_set(body: ThemeSettingsIn, user: dict = Depends(require_admin)):
+    valid_keys = {t["key"] for t in THEME_DEFS}
+    if body.default_theme not in valid_keys:
+        raise HTTPException(status_code=400, detail="Invalid default theme")
+    enabled = [k for k in body.enabled if k in valid_keys]
+    if body.default_theme not in enabled:
+        enabled.append(body.default_theme)
+    await db.app_settings.update_one(
+        {"key": "themes"},
+        {"$set": {"key": "themes", "default_theme": body.default_theme, "enabled": enabled, "updated_at": now_utc().isoformat()}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+
+# -------- Admin: products + orders --------
+@api.get("/admin/products")
+async def admin_products_list(user: dict = Depends(require_admin)):
+    items = []
+    async for p in db.products.find().sort("category", 1):
+        items.append(sanitize(p))
+    return {"products": items, "categories": PRODUCT_CATEGORIES}
+
+
+@api.post("/admin/products")
+async def admin_products_create(body: ProductIn, user: dict = Depends(require_admin)):
+    doc = {"id": str(uuid.uuid4()), **body.dict(), "created_at": now_utc().isoformat()}
+    await db.products.insert_one(doc)
+    return {"product": sanitize(doc)}
+
+
+@api.patch("/admin/products/{product_id}")
+async def admin_products_update(product_id: str, body: ProductIn, user: dict = Depends(require_admin)):
+    await db.products.update_one({"id": product_id}, {"$set": body.dict()})
+    p = await db.products.find_one({"id": product_id})
+    return {"product": sanitize(p)}
+
+
+@api.delete("/admin/products/{product_id}")
+async def admin_products_delete(product_id: str, user: dict = Depends(require_admin)):
+    await db.products.delete_one({"id": product_id})
+    return {"ok": True}
+
+
+@api.get("/admin/orders")
+async def admin_orders_list(user: dict = Depends(require_admin)):
+    items = []
+    async for o in db.orders.find().sort("created_at", -1):
+        u = await db.users.find_one({"id": o["user_id"]})
+        items.append({**sanitize(o), "user_name": u["name"] if u else None, "user_email": u["email"] if u else None})
+    return {"orders": items}
+
+
+@api.patch("/admin/orders/{order_id}")
+async def admin_orders_update(order_id: str, body: OrderStatusIn, user: dict = Depends(require_admin)):
+    await db.orders.update_one({"id": order_id}, {"$set": {"status": body.status, "updated_at": now_utc().isoformat()}})
+    o = await db.orders.find_one({"id": order_id})
+    return {"order": sanitize(o)}
 
 
 @api.get("/admin/settings/razorpay")

@@ -14,6 +14,9 @@ const NAV = [
   { path: "/admin/couples", label: "Couples", icon: "heart" },
   { path: "/admin/codes", label: "Unlock codes", icon: "key" },
   { path: "/admin/subscriptions", label: "Subscriptions", icon: "pricetags" },
+  { path: "/admin/products", label: "Products", icon: "bag" },
+  { path: "/admin/orders", label: "Orders", icon: "cube" },
+  { path: "/admin/themes", label: "Themes", icon: "color-palette" },
   { path: "/admin/settings", label: "Settings", icon: "settings" },
 ];
 
