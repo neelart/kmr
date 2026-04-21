@@ -906,11 +906,19 @@ async def stripe_status(session_id: str, request: Request, user: dict = Depends(
         raise HTTPException(status_code=503, detail="Stripe is not configured")
     host = str(request.base_url).rstrip("/")
     sc = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=f"{host}/api/webhook/stripe")
-    status: CheckoutStatusResponse = await sc.get_checkout_status(session_id)
     tx = await db.payment_transactions.find_one({"session_id": session_id, "user_id": user["id"]})
     if not tx:
         raise HTTPException(status_code=404, detail="Transaction not found")
-    # Idempotent activation
+    try:
+        status: CheckoutStatusResponse = await sc.get_checkout_status(session_id)
+    except Exception as e:
+        logger.warning(f"stripe get_checkout_status failed: {e}")
+        return {
+            "status": tx.get("status", "initiated"),
+            "payment_status": tx.get("payment_status", "pending"),
+            "amount_total": int(float(tx.get("amount", 0)) * 100),
+            "currency": tx.get("currency", "usd"),
+        }
     already = tx.get("payment_status") == "paid"
     if status.payment_status == "paid" and not already:
         plan = tx.get("plan")
@@ -972,10 +980,14 @@ async def razorpay_create_order(body: RazorpayOrderIn, user: dict = Depends(get_
     keys = await _get_razorpay_keys()
     is_live = RAZORPAY_LIB and keys.get("enabled") and keys.get("key_id") and keys.get("key_secret")
     if is_live:
-        cli = razorpay.Client(auth=(keys["key_id"], keys["key_secret"]))
-        rp_order = cli.order.create({"amount": amount_paise, "currency": "INR", "payment_capture": 1, "notes": {"user_id": user["id"], "plan": body.plan}})
-        order_id = rp_order["id"]
-        mode = "live"
+        try:
+            cli = razorpay.Client(auth=(keys["key_id"], keys["key_secret"]))
+            rp_order = cli.order.create({"amount": amount_paise, "currency": "INR", "payment_capture": 1, "notes": {"user_id": user["id"], "plan": body.plan}})
+            order_id = rp_order["id"]
+            mode = "live"
+        except Exception as e:
+            logger.warning(f"razorpay live create_order failed: {e}")
+            raise HTTPException(status_code=502, detail=f"Razorpay error: {str(e)[:160]}")
     else:
         order_id = f"order_mock_{uuid.uuid4().hex[:12]}"
         mode = "mock"
