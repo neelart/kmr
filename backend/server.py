@@ -1,75 +1,992 @@
-from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
 from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
-
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+import os
+import uuid
+import random
+import string
+import logging
+from datetime import datetime, timezone, timedelta
+from typing import List, Optional, Literal
 
-# Create the main app without a prefix
-app = FastAPI()
+import bcrypt
+import jwt
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel, Field, EmailStr
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+# -------- Config --------
+MONGO_URL = os.environ["MONGO_URL"]
+DB_NAME = os.environ["DB_NAME"]
+JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_ALGORITHM = "HS256"
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@kamoraa.com")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin@1a")
+
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
+
+app = FastAPI(title="Kamoraa API")
+api = APIRouter(prefix="/api")
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("kamoraa")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+# -------- Helpers --------
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
+def hash_password(pw: str) -> str:
+    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(pw: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(pw.encode(), hashed.encode())
+    except Exception:
+        return False
+
+
+def create_token(user_id: str, email: str, role: str, kind: str = "access", days: int = 7) -> str:
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "role": role,
+        "type": kind,
+        "exp": now_utc() + timedelta(days=days),
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def decode_token(token: str) -> dict:
+    return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+
+
+def gen_code(length: int = 6) -> str:
+    return "".join(random.choices(string.ascii_uppercase + string.digits, k=length))
+
+
+def sanitize(doc: dict) -> dict:
+    if not doc:
+        return doc
+    doc.pop("_id", None)
+    doc.pop("password_hash", None)
+    return doc
+
+
+async def get_current_user(request: Request) -> dict:
+    token = None
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        token = auth[7:]
+    if not token:
+        token = request.cookies.get("access_token")
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        payload = decode_token(token)
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    user = await db.users.find_one({"id": payload["sub"]})
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return sanitize(user)
+
+
+async def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    return user
+
+
+# -------- Models --------
+class SignupIn(BaseModel):
+    name: str
+    email: EmailStr
+    password: str
+    role: Literal["partner_a", "partner_b"] = "partner_a"
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class AdminLoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class PreferencesIn(BaseModel):
+    fav_food: Optional[str] = ""
+    fav_color: Optional[str] = ""
+    comfort_zones: List[str] = []
+    important_dates: List[dict] = []  # [{label, date}]
+
+
+class UpdateProfileIn(BaseModel):
+    name: Optional[str] = None
+    preferences: Optional[PreferencesIn] = None
+    theme: Optional[Literal["light", "dark", "system"]] = None
+
+
+class LinkPartnerIn(BaseModel):
+    invite_code: str
+
+
+class DeckIn(BaseModel):
+    name: str
+    slug: str
+    description: str = ""
+    card_count: int = 0
+    unlock_level: int = 0
+    is_visible: bool = True
+    cover_image_url: str = ""
+
+
+class CardIn(BaseModel):
+    deck_id: str
+    title: str
+    instruction: str
+    partner_a_content: str
+    partner_b_content: str
+    media_url: str = ""
+    qr_code_id: str = ""
+    is_active: bool = True
+
+
+class ActivityIn(BaseModel):
+    card_id: str
+    action: Literal["played", "saved", "done", "skipped", "planned"]
+
+
+class UnlockCodeIn(BaseModel):
+    deck_id: str
+    count: int = 1
+
+
+class RedeemCodeIn(BaseModel):
+    code: str
+
+
+class SubscribeIn(BaseModel):
+    plan: Literal["monthly", "yearly", "kamasutra"]
+
+
+# -------- Startup & Seed --------
+DECK_SEED = [
+    {
+        "slug": "blooming",
+        "name": "Blooming",
+        "description": "Gentle prompts to nurture emotional bonding.",
+        "unlock_level": 0,
+        "cover_image_url": "https://images.pexels.com/photos/7723477/pexels-photo-7723477.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+    },
+    {
+        "slug": "romance",
+        "name": "Romance",
+        "description": "Warm, playful rituals to deepen connection.",
+        "unlock_level": 1,
+        "cover_image_url": "https://images.unsplash.com/photo-1774814318335-2862c91a8bd4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjd8MHwxfHNlYXJjaHwzfHxhYnN0cmFjdCUyMGNvdXBsZSUyMHNpbGhvdWV0dGUlMjBzdW5zZXR8ZW58MHx8fHwxNzc2Nzg4NjMxfDA&ixlib=rb-4.1.0&q=85",
+    },
+    {
+        "slug": "passion",
+        "name": "Passion",
+        "description": "Tasteful invitations for guided intimacy.",
+        "unlock_level": 2,
+        "cover_image_url": "https://images.unsplash.com/photo-1614992528406-ea2dd88ea7bc?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzB8MHwxfHNlYXJjaHw0fHxhYnN0cmFjdCUyMGZpcmUlMjBkYXJrfGVufDB8fHx8MTc3Njc4ODY0Mnww&ixlib=rb-4.1.0&q=85",
+    },
+    {
+        "slug": "kamasutra",
+        "name": "Kamasutra",
+        "description": "Premium mindful intimacy experiences.",
+        "unlock_level": 3,
+        "cover_image_url": "https://images.unsplash.com/photo-1647104568641-bd427704384c?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzF8MHwxfHNlYXJjaHwyfHxnb2xkJTIwcmluZ3MlMjBkYXJrJTIwYmFja2dyb3VuZHxlbnwwfHx8fDE3NzY3ODg2NDJ8MA&ixlib=rb-4.1.0&q=85",
+    },
+]
+
+CARD_SEED = {
+    "blooming": [
+        ("Eye Gaze Ritual", "Sit facing each other for 2 minutes in silent eye contact.",
+         "Lead the moment. Take your partner's hands gently and begin.",
+         "Receive the moment. Breathe slowly and soften your gaze."),
+        ("Gratitude Exchange", "Share 3 things you appreciate about each other today.",
+         "Start first. Speak from the heart, not the mind.",
+         "Listen fully, then share your three when they finish."),
+        ("Memory Lane", "Recall the moment you knew this was special.",
+         "Describe where you were and what you felt.",
+         "Add one detail they forgot. Make them smile."),
+        ("Silent Hug", "Hold each other without speaking for 60 seconds.",
+         "Initiate the embrace. Set the tempo.",
+         "Soften into them. Let your shoulders drop."),
+        ("One Kind Truth", "Share one thing you have never said out loud.",
+         "Go first. Vulnerability is strength.",
+         "Receive without fixing. Just witness them."),
+    ],
+    "romance": [
+        ("Candlelit Dinner Plan", "Plan a candlelit dinner at home this week.",
+         "Choose the playlist and the menu.",
+         "Choose the outfit and the table setting."),
+        ("Slow Dance", "Play one song and slow dance in the living room.",
+         "Pick the song. Lead the dance.",
+         "Follow the lead. Close your eyes for the last 30 seconds."),
+        ("Love Letter", "Write a one-paragraph letter for your partner now.",
+         "Write about a future memory you want to create.",
+         "Write about a past moment that still warms you."),
+        ("Massage Trade", "Five minutes of shoulder massage each.",
+         "Give first. Use warm hands and slow pressure.",
+         "Receive first, then return the favor with care."),
+        ("Weekend Escape", "Plan a 24-hour getaway together.",
+         "Pick the destination and the transport.",
+         "Pick the stay and one surprise activity."),
+    ],
+    "passion": [
+        ("Whispered Intentions", "Share one desire you want to explore together.",
+         "Whisper it softly when the lights are low.",
+         "Respond with what excites you in what they said."),
+        ("Slow Kiss", "A three-minute kiss with no agenda.",
+         "Initiate gently. Keep your hands on their face.",
+         "Match their tempo. Smile halfway through."),
+        ("Sensory Blindfold", "Take turns describing textures with eyes closed.",
+         "Guide them through 3 textures you chose.",
+         "Describe each texture out loud as you feel it."),
+        ("Favorite Place", "Kiss your partner's favorite spot of yours.",
+         "Name the spot first, then let them lead.",
+         "Receive slowly. Tell them what you feel."),
+        ("Shared Breath", "Five minutes of synchronized breathing face to face.",
+         "Set the pace. Inhale for 4, exhale for 6.",
+         "Match their rhythm. Close your eyes after one minute."),
+    ],
+    "kamasutra": [
+        ("Sacred Space", "Create a mindful space with low light and music.",
+         "Choose the scent and the lighting.",
+         "Choose the music and the textures."),
+        ("Mirroring", "Move in silent mirror of each other for one song.",
+         "Lead the first half with slow movements.",
+         "Lead the second half. Surprise them."),
+        ("Slow Worship", "Spend 5 minutes tracing your partner's hands.",
+         "Begin at the fingertips. Stay unhurried.",
+         "Describe one word you feel for every finger."),
+        ("Gratitude Touch", "Touch 3 places you are grateful they have.",
+         "Name each place as you touch it.",
+         "Share one memory for each place they chose."),
+        ("Moment of Stillness", "Hold each other in stillness for 3 minutes at the end.",
+         "Rest your forehead on theirs.",
+         "Match your heartbeat to theirs."),
+    ],
+}
+
+DAILY_FEED_SEED = [
+    ("romantic", "Write a short note and leave it in their wallet."),
+    ("romantic", "Send a voice memo describing one thing you love today."),
+    ("romantic", "Plan a surprise 20-minute walk at sunset."),
+    ("playful", "Create a two-song playlist for tonight."),
+    ("playful", "Invent a new nickname that only you two know."),
+    ("playful", "Share the most embarrassing song on your phone."),
+    ("playful", "Challenge: make them laugh within 60 seconds."),
+    ("intimate", "Light a candle together and share a silent toast."),
+    ("intimate", "Share a 30-second uninterrupted hug."),
+    ("intimate", "Whisper one thing you appreciate about their presence."),
+]
+
+TND_SEED = [
+    # Set 1
+    {"type": "truth", "text": "What was the first moment you felt loved by me?", "set": 1},
+    {"type": "truth", "text": "Which of my quirks do you secretly adore?", "set": 1},
+    {"type": "truth", "text": "What do you wish we did more often?", "set": 1},
+    {"type": "truth", "text": "Which memory of us would you relive first?", "set": 1},
+    {"type": "truth", "text": "What is one promise you want to keep to me?", "set": 1},
+    {"type": "dare", "text": "Sing the chorus of our song out loud.", "set": 1},
+    {"type": "dare", "text": "Send me a voice note right now with 3 compliments.", "set": 1},
+    {"type": "dare", "text": "Slow dance with me for one full song.", "set": 1},
+    {"type": "dare", "text": "Write 'I love you' on my palm with your finger.", "set": 1},
+    {"type": "dare", "text": "Recreate our first date photo.", "set": 1},
+    # Set 2
+    {"type": "truth", "text": "What is one dream we have not said out loud yet?", "set": 2},
+    {"type": "truth", "text": "When did you feel most safe with me?", "set": 2},
+    {"type": "truth", "text": "What is your favorite silence we have shared?", "set": 2},
+    {"type": "truth", "text": "What would you change about our mornings?", "set": 2},
+    {"type": "truth", "text": "Which of my laughs is your favorite?", "set": 2},
+    {"type": "dare", "text": "Give me a 60-second shoulder massage.", "set": 2},
+    {"type": "dare", "text": "Tell me a memory I have forgotten.", "set": 2},
+    {"type": "dare", "text": "Kiss three of my favorite things about me.", "set": 2},
+    {"type": "dare", "text": "Cook or make something for me in 10 minutes.", "set": 2},
+    {"type": "dare", "text": "Describe our future home in detail.", "set": 2},
+]
+
+
+@app.on_event("startup")
+async def on_startup():
+    # Indexes
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("id", unique=True)
+    await db.couples.create_index("id", unique=True)
+    await db.couples.create_index("invite_code", unique=True)
+    await db.decks.create_index("slug", unique=True)
+    await db.decks.create_index("id", unique=True)
+    await db.cards.create_index("id", unique=True)
+    await db.cards.create_index("qr_code_id")
+    await db.unlock_codes.create_index("code", unique=True)
+    await db.subscriptions.create_index("user_id")
+    await db.activities.create_index("user_id")
+
+    # Seed admin
+    existing = await db.users.find_one({"email": ADMIN_EMAIL})
+    if not existing:
+        await db.users.insert_one({
+            "id": str(uuid.uuid4()),
+            "name": "Admin",
+            "email": ADMIN_EMAIL,
+            "password_hash": hash_password(ADMIN_PASSWORD),
+            "role": "admin",
+            "couple_id": None,
+            "subscription_tier": "premium",
+            "preferences": {"fav_food": "", "fav_color": "", "comfort_zones": [], "important_dates": []},
+            "theme": "dark",
+            "created_at": now_utc().isoformat(),
+        })
+        logger.info("Seeded admin user.")
+    else:
+        # Ensure password is up-to-date with env
+        if not verify_password(ADMIN_PASSWORD, existing.get("password_hash", "")):
+            await db.users.update_one({"email": ADMIN_EMAIL}, {"$set": {"password_hash": hash_password(ADMIN_PASSWORD)}})
+
+    # Seed decks
+    for d in DECK_SEED:
+        found = await db.decks.find_one({"slug": d["slug"]})
+        if not found:
+            deck_id = str(uuid.uuid4())
+            await db.decks.insert_one({
+                "id": deck_id,
+                "name": d["name"],
+                "slug": d["slug"],
+                "description": d["description"],
+                "card_count": len(CARD_SEED.get(d["slug"], [])),
+                "unlock_level": d["unlock_level"],
+                "is_visible": True,
+                "cover_image_url": d["cover_image_url"],
+                "created_at": now_utc().isoformat(),
+            })
+            # Seed cards
+            for title, instr, a, b in CARD_SEED.get(d["slug"], []):
+                await db.cards.insert_one({
+                    "id": str(uuid.uuid4()),
+                    "deck_id": deck_id,
+                    "title": title,
+                    "instruction": instr,
+                    "partner_a_content": a,
+                    "partner_b_content": b,
+                    "media_url": "",
+                    "qr_code_id": f"KMR-{d['slug'].upper()[:3]}-{uuid.uuid4().hex[:6].upper()}",
+                    "is_active": True,
+                    "created_at": now_utc().isoformat(),
+                })
+
+    # Seed daily feed
+    if await db.daily_feed_items.count_documents({}) == 0:
+        for cat, text in DAILY_FEED_SEED:
+            await db.daily_feed_items.insert_one({
+                "id": str(uuid.uuid4()),
+                "category": cat,
+                "text": text,
+                "is_active": True,
+            })
+
+    # Seed T&D
+    if await db.tnd_questions.count_documents({}) == 0:
+        for q in TND_SEED:
+            await db.tnd_questions.insert_one({"id": str(uuid.uuid4()), **q, "is_active": True})
+
+    # Seed 3 unlock codes for Romance
+    romance = await db.decks.find_one({"slug": "romance"})
+    if romance and await db.unlock_codes.count_documents({"deck_id": romance["id"]}) == 0:
+        for _ in range(3):
+            await db.unlock_codes.insert_one({
+                "id": str(uuid.uuid4()),
+                "code": gen_code(8),
+                "deck_id": romance["id"],
+                "is_used": False,
+                "used_by_user_id": None,
+                "created_at": now_utc().isoformat(),
+            })
+
+    logger.info("Seed complete.")
+
+
+@app.on_event("shutdown")
+async def on_shutdown():
+    client.close()
+
+
+# -------- Auth Routes --------
+@api.post("/auth/signup")
+async def signup(body: SignupIn, response: Response):
+    email = body.email.lower()
+    exists = await db.users.find_one({"email": email})
+    if exists:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    uid = str(uuid.uuid4())
+    user = {
+        "id": uid,
+        "name": body.name,
+        "email": email,
+        "password_hash": hash_password(body.password),
+        "role": body.role,
+        "couple_id": None,
+        "subscription_tier": "free",
+        "preferences": {"fav_food": "", "fav_color": "", "comfort_zones": [], "important_dates": []},
+        "theme": "system",
+        "created_at": now_utc().isoformat(),
+    }
+    await db.users.insert_one(user)
+    token = create_token(uid, email, body.role)
+    response.set_cookie("access_token", token, httponly=True, samesite="lax", max_age=604800, path="/")
+    return {"token": token, "user": sanitize({**user})}
+
+
+@api.post("/auth/login")
+async def login(body: LoginIn, response: Response):
+    email = body.email.lower()
+    user = await db.users.find_one({"email": email})
+    if not user or not verify_password(body.password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    if user.get("role") == "admin":
+        raise HTTPException(status_code=403, detail="Use admin login")
+    token = create_token(user["id"], email, user["role"])
+    response.set_cookie("access_token", token, httponly=True, samesite="lax", max_age=604800, path="/")
+    return {"token": token, "user": sanitize({**user})}
+
+
+@api.post("/auth/admin-login")
+async def admin_login(body: AdminLoginIn, response: Response):
+    # Accept either username "Admin" or the admin email
+    user = None
+    if body.username.lower() == "admin":
+        user = await db.users.find_one({"email": ADMIN_EMAIL})
+    else:
+        user = await db.users.find_one({"email": body.username.lower()})
+    if not user or user.get("role") != "admin" or not verify_password(body.password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Invalid admin credentials")
+    token = create_token(user["id"], user["email"], "admin")
+    response.set_cookie("access_token", token, httponly=True, samesite="lax", max_age=604800, path="/")
+    return {"token": token, "user": sanitize({**user})}
+
+
+@api.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie("access_token", path="/")
+    return {"ok": True}
+
+
+@api.get("/auth/me")
+async def me(user: dict = Depends(get_current_user)):
+    return {"user": user}
+
+
+@api.patch("/auth/me")
+async def update_me(body: UpdateProfileIn, user: dict = Depends(get_current_user)):
+    update: dict = {}
+    if body.name is not None:
+        update["name"] = body.name
+    if body.preferences is not None:
+        update["preferences"] = body.preferences.dict()
+    if body.theme is not None:
+        update["theme"] = body.theme
+    if update:
+        await db.users.update_one({"id": user["id"]}, {"$set": update})
+    new_user = await db.users.find_one({"id": user["id"]})
+    return {"user": sanitize(new_user)}
+
+
+# -------- Couple Routes --------
+@api.post("/couples/invite")
+async def create_invite(user: dict = Depends(get_current_user)):
+    if user.get("couple_id"):
+        couple = await db.couples.find_one({"id": user["couple_id"]})
+        if couple and couple.get("partner_b_id"):
+            raise HTTPException(status_code=400, detail="Already linked to a partner")
+        if couple:
+            return {"invite_code": couple["invite_code"], "couple_id": couple["id"]}
+    code = gen_code(6)
+    cid = str(uuid.uuid4())
+    await db.couples.insert_one({
+        "id": cid,
+        "partner_a_id": user["id"],
+        "partner_b_id": None,
+        "invite_code": code,
+        "linked_at": None,
+        "created_at": now_utc().isoformat(),
+    })
+    await db.users.update_one({"id": user["id"]}, {"$set": {"couple_id": cid}})
+    return {"invite_code": code, "couple_id": cid}
+
+
+@api.post("/couples/link")
+async def link_partner(body: LinkPartnerIn, user: dict = Depends(get_current_user)):
+    couple = await db.couples.find_one({"invite_code": body.invite_code.upper()})
+    if not couple:
+        raise HTTPException(status_code=404, detail="Invalid invite code")
+    if couple["partner_a_id"] == user["id"]:
+        raise HTTPException(status_code=400, detail="You cannot link to yourself")
+    if couple.get("partner_b_id"):
+        raise HTTPException(status_code=400, detail="This couple is already linked")
+    # Assign partner_b role
+    new_role = "partner_b" if user["role"] != "partner_b" else "partner_b"
+    await db.couples.update_one({"id": couple["id"]}, {"$set": {
+        "partner_b_id": user["id"],
+        "linked_at": now_utc().isoformat(),
+    }})
+    await db.users.update_one({"id": user["id"]}, {"$set": {"couple_id": couple["id"], "role": new_role}})
+    await db.users.update_one({"id": couple["partner_a_id"]}, {"$set": {"role": "partner_a"}})
+    return {"ok": True, "couple_id": couple["id"]}
+
+
+@api.get("/couples/me")
+async def my_couple(user: dict = Depends(get_current_user)):
+    if not user.get("couple_id"):
+        return {"couple": None, "partner": None}
+    couple = await db.couples.find_one({"id": user["couple_id"]})
+    partner_id = couple.get("partner_b_id") if user["id"] == couple.get("partner_a_id") else couple.get("partner_a_id")
+    partner = None
+    if partner_id:
+        p = await db.users.find_one({"id": partner_id})
+        if p:
+            partner = {"id": p["id"], "name": p["name"], "role": p.get("role")}
+    couple = sanitize(couple)
+    return {"couple": couple, "partner": partner}
+
+
+# -------- Decks & Cards --------
+def _user_unlock_level(user: dict) -> int:
+    # Free=0 blooming. monthly/yearly subscribers unlock 1 & 2. kamasutra premium=3.
+    tier = user.get("subscription_tier", "free")
+    unlocked_addon = user.get("kamasutra_unlocked", False)
+    if tier == "premium" or unlocked_addon:
+        return 3
+    if tier in ("monthly", "yearly"):
+        return 2
+    return 0
+
+
+async def _user_unlocked_deck_ids(user: dict) -> set:
+    ids = set(user.get("unlocked_deck_ids", []) or [])
+    return ids
+
+
+@api.get("/decks")
+async def list_decks(user: dict = Depends(get_current_user)):
+    cursor = db.decks.find({"is_visible": True}).sort("unlock_level", 1)
+    decks = []
+    lvl = _user_unlock_level(user)
+    unlocked_ids = await _user_unlocked_deck_ids(user)
+    async for d in cursor:
+        d = sanitize(d)
+        is_unlocked = d["unlock_level"] <= lvl or d["id"] in unlocked_ids
+        d["is_unlocked"] = is_unlocked
+        decks.append(d)
+    return {"decks": decks}
+
+
+@api.get("/decks/{slug}")
+async def get_deck(slug: str, user: dict = Depends(get_current_user)):
+    deck = await db.decks.find_one({"slug": slug})
+    if not deck:
+        raise HTTPException(status_code=404, detail="Deck not found")
+    lvl = _user_unlock_level(user)
+    unlocked_ids = await _user_unlocked_deck_ids(user)
+    is_unlocked = deck["unlock_level"] <= lvl or deck["id"] in unlocked_ids
+    cards = []
+    if is_unlocked:
+        async for c in db.cards.find({"deck_id": deck["id"], "is_active": True}):
+            cards.append(sanitize(c))
+    deck = sanitize(deck)
+    deck["is_unlocked"] = is_unlocked
+    deck["cards"] = cards
+    return {"deck": deck}
+
+
+@api.get("/cards/qr/{qr_code_id}")
+async def resolve_qr(qr_code_id: str, user: dict = Depends(get_current_user)):
+    card = await db.cards.find_one({"qr_code_id": qr_code_id, "is_active": True})
+    if not card:
+        raise HTTPException(status_code=404, detail="Card not found")
+    deck = await db.decks.find_one({"id": card["deck_id"]})
+    lvl = _user_unlock_level(user)
+    unlocked_ids = await _user_unlocked_deck_ids(user)
+    is_unlocked = deck["unlock_level"] <= lvl or deck["id"] in unlocked_ids
+    role = user.get("role", "partner_a")
+    role_content = card["partner_a_content"] if role != "partner_b" else card["partner_b_content"]
+    return {
+        "card": {
+            "id": card["id"],
+            "title": card["title"],
+            "instruction": card["instruction"],
+            "role_content": role_content,
+            "role": role,
+            "deck_slug": deck["slug"],
+            "deck_name": deck["name"],
+            "is_unlocked": is_unlocked,
+        }
+    }
+
+
+@api.get("/cards/{card_id}")
+async def get_card(card_id: str, user: dict = Depends(get_current_user)):
+    card = await db.cards.find_one({"id": card_id})
+    if not card:
+        raise HTTPException(status_code=404, detail="Card not found")
+    return {"card": sanitize(card)}
+
+
+# -------- Activities / Daily limit --------
+DAILY_LIMIT_FREE = 5
+
+
+async def _today_played_count(user_id: str) -> int:
+    start = datetime.combine(now_utc().date(), datetime.min.time(), tzinfo=timezone.utc).isoformat()
+    return await db.activities.count_documents({
+        "user_id": user_id,
+        "action": {"$in": ["played", "done"]},
+        "timestamp": {"$gte": start},
+    })
+
+
+@api.get("/activities/today")
+async def activities_today(user: dict = Depends(get_current_user)):
+    count = await _today_played_count(user["id"])
+    tier = user.get("subscription_tier", "free")
+    limit = None if tier != "free" else DAILY_LIMIT_FREE
+    remaining = None if limit is None else max(0, limit - count)
+    return {"played_today": count, "limit": limit, "remaining": remaining}
+
+
+@api.post("/activities")
+async def log_activity(body: ActivityIn, user: dict = Depends(get_current_user)):
+    if body.action in ("played", "done") and user.get("subscription_tier", "free") == "free":
+        count = await _today_played_count(user["id"])
+        if count >= DAILY_LIMIT_FREE:
+            raise HTTPException(status_code=402, detail="Daily limit reached. Upgrade for unlimited.")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "card_id": body.card_id,
+        "action": body.action,
+        "timestamp": now_utc().isoformat(),
+    }
+    await db.activities.insert_one(doc)
+    return {"activity": sanitize(doc)}
+
+
+@api.get("/activities/recent")
+async def recent_activity(user: dict = Depends(get_current_user)):
+    items = []
+    async for a in db.activities.find({"user_id": user["id"]}).sort("timestamp", -1).limit(10):
+        items.append(sanitize(a))
+    return {"activities": items}
+
+
+# -------- Daily Feed --------
+@api.get("/daily-feed")
+async def daily_feed(user: dict = Depends(get_current_user)):
+    items = []
+    async for i in db.daily_feed_items.find({"is_active": True}):
+        items.append(sanitize(i))
+    # Pick 1 idea of the day deterministic by date + user
+    seed = int(now_utc().strftime("%Y%m%d")) + sum(ord(c) for c in user["id"][:8])
+    rnd = random.Random(seed)
+    idea = rnd.choice(items) if items else None
+    return {"today": idea, "feed": items}
+
+
+# -------- Unlock codes --------
+@api.post("/unlock/redeem")
+async def redeem_unlock(body: RedeemCodeIn, user: dict = Depends(get_current_user)):
+    code = await db.unlock_codes.find_one({"code": body.code.upper()})
+    if not code:
+        raise HTTPException(status_code=404, detail="Invalid code")
+    if code.get("is_used"):
+        raise HTTPException(status_code=400, detail="Code already used")
+    deck = await db.decks.find_one({"id": code["deck_id"]})
+    await db.unlock_codes.update_one({"id": code["id"]}, {"$set": {"is_used": True, "used_by_user_id": user["id"], "used_at": now_utc().isoformat()}})
+    unlocked = set(user.get("unlocked_deck_ids", []) or [])
+    unlocked.add(deck["id"])
+    await db.users.update_one({"id": user["id"]}, {"$set": {"unlocked_deck_ids": list(unlocked)}})
+    return {"ok": True, "deck": sanitize(deck)}
+
+
+# -------- Subscription (mock) --------
+PLAN_PRICING = {"monthly": 399, "yearly": 3499, "kamasutra": 999}
+
+
+@api.get("/subscription/plans")
+async def plans():
+    return {
+        "plans": [
+            {"plan": "monthly", "label": "Monthly", "price_inr": 399, "duration_days": 30, "benefits": ["Unlimited cards/day", "Romance + Passion decks", "All games"]},
+            {"plan": "yearly", "label": "Yearly", "price_inr": 3499, "duration_days": 365, "benefits": ["Everything in Monthly", "15% savings", "Early access to new decks"], "highlight": True},
+            {"plan": "kamasutra", "label": "Kamasutra Add-on", "price_inr": 999, "duration_days": 365, "benefits": ["Premium Kamasutra deck", "Lifetime access on this device"]},
+        ]
+    }
+
+
+@api.post("/subscription/mock-purchase")
+async def mock_purchase(body: SubscribeIn, user: dict = Depends(get_current_user)):
+    price = PLAN_PRICING[body.plan]
+    start = now_utc()
+    if body.plan == "monthly":
+        end = start + timedelta(days=30)
+        tier = "monthly"
+    elif body.plan == "yearly":
+        end = start + timedelta(days=365)
+        tier = "yearly"
+    else:
+        end = start + timedelta(days=365)
+        tier = user.get("subscription_tier", "free")
+    sub = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "plan": body.plan,
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "is_active": True,
+        "price_inr": price,
+    }
+    await db.subscriptions.insert_one(sub)
+    if body.plan == "kamasutra":
+        await db.users.update_one({"id": user["id"]}, {"$set": {"kamasutra_unlocked": True}})
+    else:
+        await db.users.update_one({"id": user["id"]}, {"$set": {"subscription_tier": tier}})
+    return {"ok": True, "subscription": sanitize(sub)}
+
+
+@api.get("/subscription/me")
+async def my_sub(user: dict = Depends(get_current_user)):
+    items = []
+    async for s in db.subscriptions.find({"user_id": user["id"], "is_active": True}).sort("start_date", -1):
+        items.append(sanitize(s))
+    return {"tier": user.get("subscription_tier", "free"), "kamasutra_unlocked": user.get("kamasutra_unlocked", False), "subscriptions": items}
+
+
+# -------- Games (Truth & Dare) --------
+@api.get("/games/truth-dare")
+async def truth_dare(set_id: int = 1, user: dict = Depends(get_current_user)):
+    items = []
+    async for q in db.tnd_questions.find({"set": set_id, "is_active": True}):
+        items.append(sanitize(q))
+    random.shuffle(items)
+    return {"set_id": set_id, "questions": items}
+
+
+@api.get("/games/random-challenge")
+async def random_challenge(user: dict = Depends(get_current_user)):
+    items = []
+    async for i in db.daily_feed_items.find({"is_active": True}):
+        items.append(sanitize(i))
+    if not items:
+        return {"challenge": None}
+    return {"challenge": random.choice(items)}
+
+
+# -------- Admin Routes --------
+@api.get("/admin/stats")
+async def admin_stats(user: dict = Depends(require_admin)):
+    start = datetime.combine(now_utc().date(), datetime.min.time(), tzinfo=timezone.utc).isoformat()
+    total_users = await db.users.count_documents({"role": {"$ne": "admin"}})
+    total_couples = await db.couples.count_documents({"partner_b_id": {"$ne": None}})
+    cards_today = await db.activities.count_documents({"action": {"$in": ["played", "done"]}, "timestamp": {"$gte": start}})
+    # Top deck
+    pipeline = [
+        {"$match": {"action": {"$in": ["played", "done"]}}},
+        {"$lookup": {"from": "cards", "localField": "card_id", "foreignField": "id", "as": "card"}},
+        {"$unwind": "$card"},
+        {"$group": {"_id": "$card.deck_id", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+        {"$limit": 1},
+    ]
+    top_deck = None
+    async for row in db.activities.aggregate(pipeline):
+        deck = await db.decks.find_one({"id": row["_id"]})
+        if deck:
+            top_deck = {"name": deck["name"], "plays": row["count"]}
+    return {"total_users": total_users, "total_couples": total_couples, "cards_today": cards_today, "top_deck": top_deck}
+
+
+@api.get("/admin/decks")
+async def admin_list_decks(user: dict = Depends(require_admin)):
+    items = []
+    async for d in db.decks.find().sort("unlock_level", 1):
+        items.append(sanitize(d))
+    return {"decks": items}
+
+
+@api.post("/admin/decks")
+async def admin_create_deck(body: DeckIn, user: dict = Depends(require_admin)):
+    if await db.decks.find_one({"slug": body.slug}):
+        raise HTTPException(status_code=400, detail="Slug exists")
+    doc = {"id": str(uuid.uuid4()), **body.dict(), "created_at": now_utc().isoformat()}
+    await db.decks.insert_one(doc)
+    return {"deck": sanitize(doc)}
+
+
+@api.patch("/admin/decks/{deck_id}")
+async def admin_update_deck(deck_id: str, body: DeckIn, user: dict = Depends(require_admin)):
+    await db.decks.update_one({"id": deck_id}, {"$set": body.dict()})
+    d = await db.decks.find_one({"id": deck_id})
+    return {"deck": sanitize(d)}
+
+
+@api.delete("/admin/decks/{deck_id}")
+async def admin_delete_deck(deck_id: str, user: dict = Depends(require_admin)):
+    await db.decks.delete_one({"id": deck_id})
+    await db.cards.delete_many({"deck_id": deck_id})
+    return {"ok": True}
+
+
+@api.get("/admin/cards")
+async def admin_list_cards(deck_id: Optional[str] = None, user: dict = Depends(require_admin)):
+    q = {"deck_id": deck_id} if deck_id else {}
+    items = []
+    async for c in db.cards.find(q):
+        items.append(sanitize(c))
+    return {"cards": items}
+
+
+@api.post("/admin/cards")
+async def admin_create_card(body: CardIn, user: dict = Depends(require_admin)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        **body.dict(),
+        "qr_code_id": body.qr_code_id or f"KMR-{uuid.uuid4().hex[:10].upper()}",
+        "created_at": now_utc().isoformat(),
+    }
+    await db.cards.insert_one(doc)
+    await db.decks.update_one({"id": body.deck_id}, {"$inc": {"card_count": 1}})
+    return {"card": sanitize(doc)}
+
+
+@api.patch("/admin/cards/{card_id}")
+async def admin_update_card(card_id: str, body: CardIn, user: dict = Depends(require_admin)):
+    await db.cards.update_one({"id": card_id}, {"$set": body.dict()})
+    c = await db.cards.find_one({"id": card_id})
+    return {"card": sanitize(c)}
+
+
+@api.delete("/admin/cards/{card_id}")
+async def admin_delete_card(card_id: str, user: dict = Depends(require_admin)):
+    c = await db.cards.find_one({"id": card_id})
+    await db.cards.delete_one({"id": card_id})
+    if c:
+        await db.decks.update_one({"id": c["deck_id"]}, {"$inc": {"card_count": -1}})
+    return {"ok": True}
+
+
+@api.post("/admin/cards/bulk-import")
+async def admin_bulk_import(payload: dict, user: dict = Depends(require_admin)):
+    items = payload.get("cards", [])
+    inserted = 0
+    for raw in items:
+        try:
+            c = CardIn(**raw)
+        except Exception:
+            continue
+        doc = {
+            "id": str(uuid.uuid4()),
+            **c.dict(),
+            "qr_code_id": c.qr_code_id or f"KMR-{uuid.uuid4().hex[:10].upper()}",
+            "created_at": now_utc().isoformat(),
+        }
+        await db.cards.insert_one(doc)
+        await db.decks.update_one({"id": c.deck_id}, {"$inc": {"card_count": 1}})
+        inserted += 1
+    return {"inserted": inserted}
+
+
+@api.get("/admin/users")
+async def admin_users(user: dict = Depends(require_admin)):
+    items = []
+    async for u in db.users.find({"role": {"$ne": "admin"}}):
+        items.append(sanitize(u))
+    return {"users": items}
+
+
+@api.get("/admin/couples")
+async def admin_couples(user: dict = Depends(require_admin)):
+    items = []
+    async for c in db.couples.find():
+        a = await db.users.find_one({"id": c["partner_a_id"]}) if c.get("partner_a_id") else None
+        b = await db.users.find_one({"id": c["partner_b_id"]}) if c.get("partner_b_id") else None
+        items.append({
+            "id": c["id"],
+            "invite_code": c["invite_code"],
+            "linked_at": c.get("linked_at"),
+            "partner_a": {"id": a["id"], "name": a["name"], "email": a["email"]} if a else None,
+            "partner_b": {"id": b["id"], "name": b["name"], "email": b["email"]} if b else None,
+        })
+    return {"couples": items}
+
+
+@api.get("/admin/unlock-codes")
+async def admin_codes(user: dict = Depends(require_admin)):
+    items = []
+    async for c in db.unlock_codes.find().sort("created_at", -1):
+        items.append(sanitize(c))
+    return {"codes": items}
+
+
+@api.post("/admin/unlock-codes")
+async def admin_create_codes(body: UnlockCodeIn, user: dict = Depends(require_admin)):
+    deck = await db.decks.find_one({"id": body.deck_id})
+    if not deck:
+        raise HTTPException(status_code=404, detail="Deck not found")
+    created = []
+    for _ in range(max(1, min(body.count, 50))):
+        doc = {
+            "id": str(uuid.uuid4()),
+            "code": gen_code(8),
+            "deck_id": body.deck_id,
+            "is_used": False,
+            "used_by_user_id": None,
+            "created_at": now_utc().isoformat(),
+        }
+        await db.unlock_codes.insert_one(doc)
+        created.append(sanitize(doc))
+    return {"codes": created}
+
+
+@api.get("/admin/subscriptions")
+async def admin_subs(user: dict = Depends(require_admin)):
+    items = []
+    async for s in db.subscriptions.find().sort("start_date", -1):
+        u = await db.users.find_one({"id": s["user_id"]})
+        items.append({**sanitize(s), "user_name": u["name"] if u else None, "user_email": u["email"] if u else None})
+    return {"subscriptions": items}
+
+
+@api.get("/admin/plans")
+async def admin_plans(user: dict = Depends(require_admin)):
+    return await plans()
+
+
+# Root
+@api.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Kamoraa API", "version": "0.1.0"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
-app.include_router(api_router)
+app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
     allow_origins=["*"],
+    allow_credentials=False,  # mobile uses bearer tokens
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
