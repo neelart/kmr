@@ -14,10 +14,27 @@ from typing import List, Optional, Literal
 
 import bcrypt
 import jwt
+import hmac
+import hashlib
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr
+
+# Payment SDKs (optional; graceful if unavailable)
+try:
+    from emergentintegrations.payments.stripe.checkout import (
+        StripeCheckout, CheckoutSessionRequest, CheckoutSessionResponse, CheckoutStatusResponse,
+    )
+    STRIPE_AVAILABLE = True
+except Exception:
+    STRIPE_AVAILABLE = False
+
+try:
+    import razorpay
+    RAZORPAY_LIB = True
+except Exception:
+    RAZORPAY_LIB = False
 
 # -------- Config --------
 MONGO_URL = os.environ["MONGO_URL"]
@@ -26,6 +43,10 @@ JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGORITHM = "HS256"
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@kamoraa.com")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin@1a")
+DEMO_A_EMAIL = os.environ.get("DEMO_PARTNER_A_EMAIL", "partnera@kamoraa.com")
+DEMO_B_EMAIL = os.environ.get("DEMO_PARTNER_B_EMAIL", "partnerb@kamoraa.com")
+DEMO_PASSWORD = os.environ.get("DEMO_PARTNER_PASSWORD", "Admin@1a")
+STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "")
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -337,6 +358,47 @@ async def on_startup():
     await db.unlock_codes.create_index("code", unique=True)
     await db.subscriptions.create_index("user_id")
     await db.activities.create_index("user_id")
+
+    # Payment collections
+    await db.payment_transactions.create_index("session_id")
+    await db.payment_transactions.create_index("user_id")
+    await db.app_settings.create_index("key", unique=True)
+
+    # Seed demo couple (Partner A + Partner B, pre-linked) with password Admin@1a
+    a = await db.users.find_one({"email": DEMO_A_EMAIL})
+    b = await db.users.find_one({"email": DEMO_B_EMAIL})
+    if not a or not b:
+        couple_id = str(uuid.uuid4())
+        invite_code = gen_code(6)
+        if not a:
+            a_id = str(uuid.uuid4())
+            await db.users.insert_one({
+                "id": a_id, "name": "Partner A", "email": DEMO_A_EMAIL,
+                "password_hash": hash_password(DEMO_PASSWORD), "role": "partner_a",
+                "couple_id": couple_id, "subscription_tier": "free",
+                "preferences": {"fav_food": "", "fav_color": "", "comfort_zones": [], "important_dates": []},
+                "theme": "system", "created_at": now_utc().isoformat(),
+            })
+        else:
+            a_id = a["id"]; await db.users.update_one({"id": a_id}, {"$set": {"couple_id": couple_id, "role": "partner_a"}})
+        if not b:
+            b_id = str(uuid.uuid4())
+            await db.users.insert_one({
+                "id": b_id, "name": "Partner B", "email": DEMO_B_EMAIL,
+                "password_hash": hash_password(DEMO_PASSWORD), "role": "partner_b",
+                "couple_id": couple_id, "subscription_tier": "free",
+                "preferences": {"fav_food": "", "fav_color": "", "comfort_zones": [], "important_dates": []},
+                "theme": "system", "created_at": now_utc().isoformat(),
+            })
+        else:
+            b_id = b["id"]; await db.users.update_one({"id": b_id}, {"$set": {"couple_id": couple_id, "role": "partner_b"}})
+        if not await db.couples.find_one({"id": couple_id}):
+            await db.couples.insert_one({
+                "id": couple_id, "partner_a_id": a_id, "partner_b_id": b_id,
+                "invite_code": invite_code, "linked_at": now_utc().isoformat(),
+                "created_at": now_utc().isoformat(),
+            })
+        logger.info("Seeded demo couple (Partner A + Partner B).")
 
     # Seed admin
     existing = await db.users.find_one({"email": ADMIN_EMAIL})
@@ -773,6 +835,212 @@ async def my_sub(user: dict = Depends(get_current_user)):
     async for s in db.subscriptions.find({"user_id": user["id"], "is_active": True}).sort("start_date", -1):
         items.append(sanitize(s))
     return {"tier": user.get("subscription_tier", "free"), "kamasutra_unlocked": user.get("kamasutra_unlocked", False), "subscriptions": items}
+
+
+# -------- Payment helpers --------
+PLAN_CURRENCY_USD = {"monthly": 4.99, "yearly": 42.99, "kamasutra": 11.99}
+
+
+async def _get_razorpay_keys() -> dict:
+    doc = await db.app_settings.find_one({"key": "razorpay"})
+    if not doc:
+        return {}
+    return {"key_id": doc.get("key_id", ""), "key_secret": doc.get("key_secret", ""), "enabled": doc.get("enabled", False)}
+
+
+async def _activate_subscription(user_id: str, plan: str, payment_id: str, provider: str, amount: float, currency: str):
+    start = now_utc()
+    if plan == "monthly":
+        end = start + timedelta(days=30); tier = "monthly"
+    elif plan == "yearly":
+        end = start + timedelta(days=365); tier = "yearly"
+    else:
+        end = start + timedelta(days=365); tier = None  # kamasutra add-on
+    sub = {
+        "id": str(uuid.uuid4()), "user_id": user_id, "plan": plan,
+        "start_date": start.isoformat(), "end_date": end.isoformat(),
+        "is_active": True, "price_inr": PLAN_PRICING[plan],
+        "payment_id": payment_id, "provider": provider, "amount": amount, "currency": currency,
+        "status": "succeeded",
+    }
+    await db.subscriptions.insert_one(sub)
+    if plan == "kamasutra":
+        await db.users.update_one({"id": user_id}, {"$set": {"kamasutra_unlocked": True}})
+    else:
+        await db.users.update_one({"id": user_id}, {"$set": {"subscription_tier": tier}})
+    return sub
+
+
+# -------- Stripe checkout --------
+class StripeCheckoutIn(BaseModel):
+    plan: Literal["monthly", "yearly", "kamasutra"]
+    origin_url: str
+
+
+@api.post("/subscription/stripe/checkout")
+async def stripe_checkout(body: StripeCheckoutIn, request: Request, user: dict = Depends(get_current_user)):
+    if not STRIPE_AVAILABLE or not STRIPE_API_KEY:
+        raise HTTPException(status_code=503, detail="Stripe is not configured")
+    amount = PLAN_CURRENCY_USD[body.plan]
+    host = str(request.base_url).rstrip("/")
+    webhook_url = f"{host}/api/webhook/stripe"
+    sc = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+    origin = body.origin_url.rstrip("/")
+    success_url = f"{origin}/subscription?stripe_session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{origin}/subscription?stripe_canceled=1"
+    metadata = {"user_id": user["id"], "plan": body.plan, "kind": "kamoraa_subscription"}
+    req = CheckoutSessionRequest(amount=amount, currency="usd", success_url=success_url, cancel_url=cancel_url, metadata=metadata)
+    session: CheckoutSessionResponse = await sc.create_checkout_session(req)
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()), "user_id": user["id"], "provider": "stripe",
+        "session_id": session.session_id, "plan": body.plan, "amount": amount, "currency": "usd",
+        "status": "initiated", "payment_status": "pending", "metadata": metadata,
+        "created_at": now_utc().isoformat(),
+    })
+    return {"session_id": session.session_id, "url": session.url}
+
+
+@api.get("/subscription/stripe/status/{session_id}")
+async def stripe_status(session_id: str, request: Request, user: dict = Depends(get_current_user)):
+    if not STRIPE_AVAILABLE or not STRIPE_API_KEY:
+        raise HTTPException(status_code=503, detail="Stripe is not configured")
+    host = str(request.base_url).rstrip("/")
+    sc = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=f"{host}/api/webhook/stripe")
+    status: CheckoutStatusResponse = await sc.get_checkout_status(session_id)
+    tx = await db.payment_transactions.find_one({"session_id": session_id, "user_id": user["id"]})
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    # Idempotent activation
+    already = tx.get("payment_status") == "paid"
+    if status.payment_status == "paid" and not already:
+        plan = tx.get("plan")
+        await _activate_subscription(user["id"], plan, session_id, "stripe", float(status.amount_total) / 100.0, status.currency)
+        await db.payment_transactions.update_one(
+            {"session_id": session_id},
+            {"$set": {"status": status.status, "payment_status": status.payment_status, "updated_at": now_utc().isoformat()}},
+        )
+    elif not already:
+        await db.payment_transactions.update_one(
+            {"session_id": session_id},
+            {"$set": {"status": status.status, "payment_status": status.payment_status, "updated_at": now_utc().isoformat()}},
+        )
+    return {"status": status.status, "payment_status": status.payment_status, "amount_total": status.amount_total, "currency": status.currency}
+
+
+@app.post("/api/webhook/stripe")
+async def stripe_webhook(request: Request):
+    if not STRIPE_AVAILABLE or not STRIPE_API_KEY:
+        return {"ok": False}
+    body = await request.body()
+    sig = request.headers.get("Stripe-Signature", "")
+    host = str(request.base_url).rstrip("/")
+    sc = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=f"{host}/api/webhook/stripe")
+    try:
+        ev = await sc.handle_webhook(body, sig)
+    except Exception:
+        return {"ok": False}
+    if ev and ev.payment_status == "paid" and ev.session_id:
+        tx = await db.payment_transactions.find_one({"session_id": ev.session_id})
+        if tx and tx.get("payment_status") != "paid":
+            plan = tx.get("plan")
+            await _activate_subscription(tx["user_id"], plan, ev.session_id, "stripe", tx.get("amount", 0), tx.get("currency", "usd"))
+            await db.payment_transactions.update_one({"session_id": ev.session_id}, {"$set": {"payment_status": "paid", "status": "complete", "updated_at": now_utc().isoformat()}})
+    return {"ok": True}
+
+
+# -------- Razorpay --------
+class RazorpayOrderIn(BaseModel):
+    plan: Literal["monthly", "yearly", "kamasutra"]
+
+
+class RazorpayVerifyIn(BaseModel):
+    order_id: str
+    payment_id: str
+    signature: Optional[str] = None  # signature from Razorpay checkout
+
+
+@api.get("/subscription/razorpay/config")
+async def razorpay_config():
+    keys = await _get_razorpay_keys()
+    return {"enabled": bool(keys.get("enabled") and keys.get("key_id")), "key_id": keys.get("key_id", "")}
+
+
+@api.post("/subscription/razorpay/create-order")
+async def razorpay_create_order(body: RazorpayOrderIn, user: dict = Depends(get_current_user)):
+    amount_inr = PLAN_PRICING[body.plan]
+    amount_paise = amount_inr * 100
+    keys = await _get_razorpay_keys()
+    is_live = RAZORPAY_LIB and keys.get("enabled") and keys.get("key_id") and keys.get("key_secret")
+    if is_live:
+        cli = razorpay.Client(auth=(keys["key_id"], keys["key_secret"]))
+        rp_order = cli.order.create({"amount": amount_paise, "currency": "INR", "payment_capture": 1, "notes": {"user_id": user["id"], "plan": body.plan}})
+        order_id = rp_order["id"]
+        mode = "live"
+    else:
+        order_id = f"order_mock_{uuid.uuid4().hex[:12]}"
+        mode = "mock"
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()), "user_id": user["id"], "provider": "razorpay",
+        "order_id": order_id, "plan": body.plan, "amount": amount_inr, "currency": "INR",
+        "status": "initiated", "payment_status": "pending", "mode": mode,
+        "created_at": now_utc().isoformat(),
+    })
+    return {"order_id": order_id, "amount": amount_paise, "currency": "INR", "key_id": keys.get("key_id", ""), "mode": mode, "plan": body.plan}
+
+
+@api.post("/subscription/razorpay/verify")
+async def razorpay_verify(body: RazorpayVerifyIn, user: dict = Depends(get_current_user)):
+    tx = await db.payment_transactions.find_one({"order_id": body.order_id, "user_id": user["id"]})
+    if not tx:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if tx.get("payment_status") == "paid":
+        return {"ok": True, "already": True}
+    keys = await _get_razorpay_keys()
+    is_live = RAZORPAY_LIB and keys.get("enabled") and keys.get("key_id") and keys.get("key_secret") and tx.get("mode") == "live"
+    if is_live:
+        if not body.signature:
+            raise HTTPException(status_code=400, detail="Signature required")
+        # Verify HMAC: hex(hmac_sha256(secret, order_id + '|' + payment_id))
+        expected = hmac.new(keys["key_secret"].encode(), f"{body.order_id}|{body.payment_id}".encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, body.signature):
+            raise HTTPException(status_code=400, detail="Signature verification failed")
+    # Activate (mock or live)
+    plan = tx["plan"]
+    await _activate_subscription(user["id"], plan, body.payment_id, "razorpay", tx.get("amount", 0), "INR")
+    await db.payment_transactions.update_one(
+        {"order_id": body.order_id},
+        {"$set": {"payment_status": "paid", "status": "complete", "payment_id": body.payment_id, "updated_at": now_utc().isoformat()}},
+    )
+    return {"ok": True, "mode": tx.get("mode", "mock")}
+
+
+# -------- Admin: app settings (payment keys) --------
+class RazorpaySettingsIn(BaseModel):
+    key_id: str = ""
+    key_secret: str = ""
+    enabled: bool = False
+
+
+@api.get("/admin/settings/razorpay")
+async def admin_get_razorpay(user: dict = Depends(require_admin)):
+    doc = await db.app_settings.find_one({"key": "razorpay"}) or {}
+    secret = doc.get("key_secret", "")
+    return {
+        "key_id": doc.get("key_id", ""),
+        "key_secret_preview": (secret[:4] + "…" + secret[-3:]) if secret else "",
+        "enabled": doc.get("enabled", False),
+        "lib_available": RAZORPAY_LIB,
+    }
+
+
+@api.put("/admin/settings/razorpay")
+async def admin_set_razorpay(body: RazorpaySettingsIn, user: dict = Depends(require_admin)):
+    await db.app_settings.update_one(
+        {"key": "razorpay"},
+        {"$set": {"key": "razorpay", "key_id": body.key_id.strip(), "key_secret": body.key_secret.strip(), "enabled": body.enabled, "updated_at": now_utc().isoformat()}},
+        upsert=True,
+    )
+    return {"ok": True}
 
 
 # -------- Games (Truth & Dare) --------

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { View, ScrollView, TouchableOpacity, TextInput, Platform } from "react-native";
+import { View, ScrollView, TouchableOpacity, TextInput, Platform, ActivityIndicator } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -8,7 +8,7 @@ import { Heading, Body, Label, Button, Card } from "../src/ui";
 import api, { formatApiError } from "../src/api";
 
 export default function QRScanner() {
-  const { theme } = useAuth();
+  const { theme, user } = useAuth();
   const router = useRouter();
   const [manualCode, setManualCode] = useState("");
   const [err, setErr] = useState("");
@@ -16,9 +16,11 @@ export default function QRScanner() {
   const [loading, setLoading] = useState(false);
   const [hasCamera, setHasCamera] = useState<boolean | null>(null);
   const [CamComp, setCamComp] = useState<any>(null);
+  const [shuffling, setShuffling] = useState(false);
+
+  const isSubscribed = user && (user.subscription_tier !== "free" || user.kamasutra_unlocked);
 
   useEffect(() => {
-    // Load expo-camera only on native to avoid web issues
     if (Platform.OS === "web") { setHasCamera(false); return; }
     (async () => {
       try {
@@ -26,15 +28,12 @@ export default function QRScanner() {
         const { status } = await mod.Camera.requestCameraPermissionsAsync();
         setHasCamera(status === "granted");
         setCamComp(() => mod.CameraView);
-      } catch {
-        setHasCamera(false);
-      }
+      } catch { setHasCamera(false); }
     })();
   }, []);
 
   const resolveCode = async (code: string) => {
-    setErr("");
-    setLoading(true);
+    setErr(""); setLoading(true);
     try {
       const { data } = await api.get(`/cards/qr/${encodeURIComponent(code)}`);
       setCard(data.card);
@@ -45,6 +44,24 @@ export default function QRScanner() {
   const onBarCodeScanned = ({ data }: any) => {
     if (card || loading) return;
     resolveCode(data);
+  };
+
+  const digitalShuffle = async () => {
+    if (!isSubscribed) return router.push("/subscription");
+    setShuffling(true); setErr("");
+    try {
+      const { data: decks } = await api.get("/decks");
+      const unlocked = (decks.decks || []).filter((d: any) => d.is_unlocked);
+      if (!unlocked.length) throw new Error("No unlocked decks available");
+      const d = unlocked[Math.floor(Math.random() * unlocked.length)];
+      const { data: deckData } = await api.get(`/decks/${d.slug}`);
+      const cards = deckData.deck?.cards || [];
+      if (!cards.length) throw new Error("No cards in this deck");
+      const c = cards[Math.floor(Math.random() * cards.length)];
+      await resolveCode(c.qr_code_id);
+    } catch (e: any) {
+      setErr(formatApiError(e));
+    } finally { setShuffling(false); }
   };
 
   if (card) {
@@ -59,13 +76,23 @@ export default function QRScanner() {
           <Body muted style={{ marginTop: 10 }}>{card.instruction}</Body>
 
           {card.is_unlocked ? (
-            <Card style={{ marginTop: 22, backgroundColor: theme.colors.primary, borderColor: theme.colors.primary }} testID="qr-role-card">
-              <Label style={{ color: theme.colors.gold }}>
-                For {card.role === "partner_b" ? "Partner B (you)" : "Partner A (you)"}
-              </Label>
-              <Heading size="md" style={{ color: "#FFF", marginTop: 12, lineHeight: 28, fontStyle: "italic" }}>{card.role_content}</Heading>
-              <Body style={{ color: theme.colors.goldSubtle, marginTop: 16, fontSize: 12 }}>Your partner sees a different version of this card — each side shaped for their role.</Body>
-            </Card>
+            <>
+              {/* Partner role label */}
+              <View style={{ marginTop: 22, flexDirection: "row", alignItems: "center", gap: 8 }} testID="qr-role-label">
+                <View style={{ backgroundColor: theme.colors.gold, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9999 }}>
+                  <Body style={{ color: "#1C1618", fontSize: 11, fontWeight: "700", letterSpacing: 1 }}>PARTNER-SPECIFIC VIEW</Body>
+                </View>
+                <Body muted style={{ fontSize: 12 }}>{card.role === "partner_b" ? "For Partner B" : "For Partner A"} (you)</Body>
+              </View>
+
+              <Card style={{ marginTop: 12, backgroundColor: theme.colors.primary, borderColor: theme.colors.primary }} testID="qr-role-card">
+                <Heading size="md" style={{ color: "#FFF", marginTop: 2, lineHeight: 28, fontStyle: "italic" }}>{card.role_content}</Heading>
+                <View style={{ marginTop: 18, flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Ionicons name="lock-closed" size={12} color={theme.colors.gold} />
+                  <Body style={{ color: theme.colors.goldSubtle, fontSize: 11 }}>Your partner sees a different version · shaped for their role.</Body>
+                </View>
+              </Card>
+            </>
           ) : (
             <Card style={{ marginTop: 22, backgroundColor: theme.colors.goldSubtle, borderColor: theme.colors.gold }} testID="qr-locked-card">
               <Label style={{ color: theme.colors.primary }}>Locked</Label>
@@ -90,23 +117,44 @@ export default function QRScanner() {
         <Body muted style={{ marginTop: 6, marginBottom: 20 }}>Hold a physical Kamoraa card to the camera, or enter the code below.</Body>
 
         {hasCamera && CamComp ? (
-          <View style={{ height: 280, borderRadius: 18, overflow: "hidden", marginBottom: 20, backgroundColor: "#000" }}>
-            <CamComp
-              style={{ flex: 1 }}
-              facing="back"
-              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-              onBarcodeScanned={onBarCodeScanned}
-            />
+          <View style={{ height: 280, borderRadius: 20, overflow: "hidden", marginBottom: 18, backgroundColor: "#000" }}>
+            <CamComp style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={onBarCodeScanned} />
             <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
-              <View style={{ width: 180, height: 180, borderWidth: 2, borderColor: theme.colors.gold, borderRadius: 20 }} />
+              <View style={{ width: 200, height: 200, borderWidth: 2, borderColor: theme.colors.gold, borderRadius: 22 }} />
+              {loading ? (
+                <View style={{ position: "absolute", bottom: 20, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(18,11,13,0.8)", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9999 }}>
+                  <ActivityIndicator color={theme.colors.gold} size="small" />
+                  <Body style={{ color: "#FFF", marginLeft: 8, fontSize: 12 }}>Reading card…</Body>
+                </View>
+              ) : null}
             </View>
           </View>
         ) : (
-          <Card style={{ backgroundColor: theme.colors.surfaceElevated, marginBottom: 20, alignItems: "center" }}>
-            <Ionicons name="camera-outline" size={36} color={theme.colors.textMuted} />
-            <Body muted style={{ marginTop: 10, textAlign: "center" }}>Camera unavailable in this preview. Enter the card code manually.</Body>
+          <Card style={{ backgroundColor: theme.colors.surfaceElevated, marginBottom: 18, alignItems: "center" }}>
+            <Ionicons name="camera-outline" size={32} color={theme.colors.textMuted} />
+            <Body muted style={{ marginTop: 10, textAlign: "center", fontSize: 13 }}>Camera unavailable in this preview.{"\n"}Enter the card code manually below.</Body>
           </Card>
         )}
+
+        {/* Digital shuffle — for subscribers */}
+        <Card style={{ marginBottom: 18, backgroundColor: isSubscribed ? theme.colors.surface : theme.colors.surfaceElevated, borderColor: isSubscribed ? theme.colors.gold : theme.colors.border, borderWidth: isSubscribed ? 1.5 : 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <View style={{ flex: 1 }}>
+              <Label style={{ color: isSubscribed ? theme.colors.gold : theme.colors.textMuted }}>{isSubscribed ? "Included with your plan" : "Subscriber feature"}</Label>
+              <Heading size="md" style={{ marginTop: 6 }}>Digital shuffle</Heading>
+              <Body muted style={{ marginTop: 4, fontSize: 13 }}>Skip the physical deck — draw a random card from your unlocked decks.</Body>
+            </View>
+            <Ionicons name="shuffle" size={28} color={isSubscribed ? theme.colors.gold : theme.colors.textMuted} />
+          </View>
+          <View style={{ height: 12 }} />
+          <Button
+            title={isSubscribed ? "Shuffle a random card" : "Unlock with a plan"}
+            variant={isSubscribed ? "gold" : "outline"}
+            onPress={digitalShuffle}
+            loading={shuffling}
+            testID="qr-digital-shuffle"
+          />
+        </Card>
 
         <Label style={{ marginBottom: 6 }}>Card code</Label>
         <TextInput
@@ -118,7 +166,7 @@ export default function QRScanner() {
           placeholderTextColor={theme.colors.textMuted}
           style={{ backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 12, padding: 14, color: theme.colors.text, marginBottom: 12, fontSize: 14, letterSpacing: 1 }}
         />
-        <Button title="Resolve card" onPress={() => resolveCode(manualCode.trim())} loading={loading} disabled={!manualCode.trim()} testID="qr-manual-submit" />
+        <Button title={loading ? "Reading card…" : "Resolve card"} onPress={() => resolveCode(manualCode.trim())} loading={loading} disabled={!manualCode.trim()} testID="qr-manual-submit" />
         {err ? <Body style={{ color: theme.colors.error, marginTop: 10 }} testID="qr-error">{err}</Body> : null}
       </ScrollView>
     </SafeAreaView>

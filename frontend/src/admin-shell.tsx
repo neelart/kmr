@@ -14,6 +14,7 @@ const NAV = [
   { path: "/admin/couples", label: "Couples", icon: "heart" },
   { path: "/admin/codes", label: "Unlock codes", icon: "key" },
   { path: "/admin/subscriptions", label: "Subscriptions", icon: "pricetags" },
+  { path: "/admin/settings", label: "Settings", icon: "settings" },
 ];
 
 export default function AdminShell({ children, title, testID }: { children: React.ReactNode; title?: string; testID?: string }) {

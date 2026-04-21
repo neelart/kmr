@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 2 focused on NEW/CHANGED backend endpoints only: demo users, Razorpay (mock + live), Stripe checkout/status, and admin razorpay settings. Wrote a new pytest suite with 16 tests: 15/16 pass (93.8%). Only failure is a real BUG in GET /api/subscription/stripe/status/{session_id} which raises 500 (uncaught CheckoutError) when polling an unpaid session created via the Emergent-wrapped Stripe key.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "GET /api/subscription/stripe/status/{session_id}",
+        "issue": "Returns 500 Internal Server Error. emergentintegrations.payments.stripe.checkout.CheckoutError: 'No such checkout.session: cs_test_...' bubbles up unhandled. The checkout session is created successfully via POST /stripe/checkout (returns session_id + url), but GET /stripe/status/{id} can't find the same session when querying Stripe. This appears to be an incompatibility between session creation (via sc.create_checkout_session) and status retrieval (via sc.get_checkout_status) using sk_test_emergent. Per review spec: endpoint must return 200 with {status, payment_status, amount_total, currency} even for unpaid sessions.",
+        "priority": "HIGH",
+        "fix_suggestion": "Wrap `await sc.get_checkout_status(session_id)` in try/except CheckoutError. On failure, fall back to returning tx record from db.payment_transactions: {status: tx['status'], payment_status: tx['payment_status'], amount_total: int(tx['amount']*100), currency: tx['currency']}. Also investigate why Emergent-proxied session is not retrievable (possible env/key mismatch between create vs. status calls)."
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "POST /api/subscription/razorpay/verify (mock mode)",
+        "issue": "When keys/enabled=false, verify accepts ANY payment_id without any signature check — by design per spec, but consider requiring payment_id to start with 'pay_mock_' or at least non-empty to avoid silent activation on client bugs."
+      },
+      {
+        "endpoint": "POST /api/subscription/razorpay/create-order (live mode)",
+        "issue": "When admin settings enabled=true with invalid keys, the razorpay SDK raises razorpay.errors.BadRequestError: 'Authentication failed' and FastAPI returns a raw 500. Consider catching razorpay.errors.* and returning 400/502 with a friendly message so the client/admin can tell 'keys invalid' from 'server error'."
+      }
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_payments_and_admin_settings.py",
+    "/app/test_reports/pytest/pytest_iter2.xml"
+  ],
+  "action_items": [
+    "FIX: Catch CheckoutError in GET /api/subscription/stripe/status/{session_id} and return 200 with DB-backed fallback response (see fix_suggestion above).",
+    "FIX (minor): Catch razorpay.errors.BadRequestError / razorpay.errors.* in POST /api/subscription/razorpay/create-order live path; return 400/502 instead of 500 when admin-configured keys are invalid.",
+    "OPTIONAL: Include partner email in GET /api/couples/me partner object (currently {id, name, role}); if client needs it for display, add it — otherwise fine as-is for privacy."
+  ],
+  "critical_code_review_comments": [
+    "server.py now 1261 lines — exceeds 700 LOC guideline. Split into routers: auth.py, decks.py, couples.py, subscriptions/{stripe,razorpay,mock}.py, admin/*.py.",
+    "Razorpay signature verification uses hmac.compare_digest (good). Mock-mode verify has no signature/nonce — fine given spec but document it.",
+    "Stripe webhook handler silently returns {ok:false} on any exception — should at least log. Same for stripe_status 500 path (no try/except).",
+    "GET /api/admin/settings/razorpay returns lib_available flag — good. Preview masking `first4 + … + last3` leaks secret length; consider fixed-length mask for very short secrets (e.g., 6-char secret -> 'secr…ret' overlaps).",
+    "PUT /api/admin/settings/razorpay has no validation that key_id starts with 'rzp_' — accepts any string. Minor.",
+    "_get_razorpay_keys doesn't expose 'lib_available' so config endpoint may return enabled:true even if razorpay lib is missing — client then fails mysteriously. Consider `enabled = enabled and RAZORPAY_LIB` in /subscription/razorpay/config."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_payments_and_admin_settings.py (created, 16 tests)"
+  ],
+  "success_rate": {"backend": "93.8% (15/16 — only real failure is stripe/status 500 bug)", "frontend": "not tested (backend-only run)"},
+  "seed_data_creation": "Test suite creates ~8 ephemeral signup users with 'test_<uuid>@example.com' pattern per run. Demo users partnera/partnerb (pre-seeded on startup) are used read-only. Module-scoped autouse fixture resets /admin/settings/razorpay to {enabled:false, key_id:'', key_secret:''} at start and teardown so state doesn't leak between runs.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Only 1 bug remaining: GET /api/subscription/stripe/status/{session_id} -> 500 when session was created with sk_test_emergent. After main agent adds try/except + DB fallback, re-run `pytest /app/backend/tests/test_payments_and_admin_settings.py::TestStripe -v`. All other 15 tests are green. Demo users partnera@kamoraa.com / partnerb@kamoraa.com / Admin@1a work; admin-login uses username='Admin'. Razorpay settings MUST be left at enabled=false after any admin-settings test run (the fixture handles this). EXPO_PUBLIC_BACKEND_URL=https://love-moments-42.preview.emergentagent.com.",
+  "rca_of_issue": "Stripe status 500 root cause: Stripe's API returns 'No such checkout.session' for the session_id returned by emergentintegrations.StripeCheckout.create_checkout_session. Two hypotheses: (1) sk_test_emergent is an Emergent-side proxy and create_checkout_session returns a synthetic/proxied session_id that must be queried via the same Emergent proxy but the current code builds a fresh StripeCheckout with the same key and the underlying routing differs; (2) session TTL/account mismatch. Regardless of root cause, the backend must not 500 — wrap get_checkout_status call in try/except and return DB-backed fallback: {status: tx.status, payment_status: tx.payment_status, amount_total: int(tx.amount*100), currency: tx.currency}. Repro: signup -> POST /api/subscription/stripe/checkout {plan:'monthly', origin_url:'http://localhost:3000'} -> 200 returns session_id='cs_test_...' -> GET /api/subscription/stripe/status/cs_test_... -> 500."
+}
