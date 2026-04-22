@@ -20,7 +20,9 @@
         "backgroundColor": "#5B1025"
       },
       "edgeToEdgeEnabled": true,
-      "permissions": ["CAMERA"]
+      "permissions": [
+        "CAMERA"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -43,7 +45,9 @@
         {
           "cameraPermission": "Scan Kamoraa cards to view your role."
         }
-      ]
+      ],
+      "expo-localization",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

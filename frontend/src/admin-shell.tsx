@@ -10,6 +10,8 @@ const NAV = [
   { path: "/admin/dashboard", label: "Dashboard", icon: "speedometer" },
   { path: "/admin/decks", label: "Decks", icon: "albums" },
   { path: "/admin/cards", label: "Cards", icon: "card" },
+  { path: "/admin/tasks", label: "Love tasks", icon: "heart" },
+  { path: "/admin/learning", label: "Learning", icon: "school" },
   { path: "/admin/users", label: "Users", icon: "people" },
   { path: "/admin/couples", label: "Couples", icon: "heart" },
   { path: "/admin/codes", label: "Unlock codes", icon: "key" },

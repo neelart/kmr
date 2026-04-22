@@ -367,8 +367,99 @@ async def on_startup():
     await db.products.create_index("category")
     await db.orders.create_index("id", unique=True)
     await db.orders.create_index("user_id")
+    await db.love_tasks.create_index("id", unique=True)
+    await db.task_assignments.create_index("id", unique=True)
+    await db.task_assignments.create_index("user_id")
+    await db.notebook_entries.create_index("couple_id")
+    await db.calendar_events.create_index("couple_id")
+    await db.chat_messages.create_index("couple_id")
+    await db.chat_messages.create_index("created_at")
+    await db.learning_playlists.create_index("id", unique=True)
+    await db.notifications.create_index("user_id")
 
-    # Seed store products (idempotent)
+    # Seed love tasks
+    if await db.love_tasks.count_documents({}) == 0:
+        task_seed = [
+            {
+                "title": "Candlelight Dinner Together",
+                "description": "A slow, intentional dinner with no phones.",
+                "category": "romantic", "estimated_minutes": 90,
+                "steps": [
+                    {"title": "Set up candles and music", "partner_a_instruction": "Pick the playlist and light the candles.", "partner_b_instruction": "Set the table with your nicest plates."},
+                    {"title": "Prepare or order food", "partner_a_instruction": "Choose a shared favourite.", "partner_b_instruction": "Plate it beautifully."},
+                    {"title": "Feed each other one bite", "partner_a_instruction": "Offer the first bite slowly.", "partner_b_instruction": "Receive with eye contact."},
+                    {"title": "One slow dance", "partner_a_instruction": "Lead the dance gently.", "partner_b_instruction": "Follow, close your eyes midway."},
+                ],
+            },
+            {
+                "title": "Sunrise Walk",
+                "description": "A quiet walk together before the day starts.",
+                "category": "playful", "estimated_minutes": 30,
+                "steps": [
+                    {"title": "Pick a nearby spot", "partner_a_instruction": "Choose the route.", "partner_b_instruction": "Pick the pace."},
+                    {"title": "Walk in silence for 5 min", "partner_a_instruction": "Hold their hand.", "partner_b_instruction": "Notice 3 things you're grateful for."},
+                    {"title": "Share one thing you appreciate", "partner_a_instruction": "Go first.", "partner_b_instruction": "Listen, then share."},
+                ],
+            },
+            {
+                "title": "Memory Lane Evening",
+                "description": "Look through photos and relive your favourite moments.",
+                "category": "intimate", "estimated_minutes": 45,
+                "steps": [
+                    {"title": "Pick 5 photos each", "partner_a_instruction": "Choose photos they may have forgotten.", "partner_b_instruction": "Choose photos you're proud of."},
+                    {"title": "Tell the story behind each", "partner_a_instruction": "Describe what you felt.", "partner_b_instruction": "Add details they missed."},
+                    {"title": "Plan one new memory this month", "partner_a_instruction": "Propose the idea.", "partner_b_instruction": "Commit to a date."},
+                ],
+            },
+            {
+                "title": "Silent Breakfast",
+                "description": "A 20-minute breakfast with eye contact only.",
+                "category": "romantic", "estimated_minutes": 20,
+                "steps": [
+                    {"title": "Prepare breakfast together", "partner_a_instruction": "Handle the drinks.", "partner_b_instruction": "Handle the food."},
+                    {"title": "Eat in silence, with eye contact", "partner_a_instruction": "Smile often.", "partner_b_instruction": "Hold their hand across the table."},
+                    {"title": "End with one kind sentence", "partner_a_instruction": "Start with 'What I love…'", "partner_b_instruction": "Respond with 'And I love…'"},
+                ],
+            },
+            {
+                "title": "Music Exchange",
+                "description": "Swap 5-song playlists and listen together.",
+                "category": "playful", "estimated_minutes": 40,
+                "steps": [
+                    {"title": "Make your 5-song list", "partner_a_instruction": "Pick songs that remind you of them.", "partner_b_instruction": "Pick songs you want them to hear."},
+                    {"title": "Listen together", "partner_a_instruction": "Share memory behind each.", "partner_b_instruction": "Name one emotion per song."},
+                    {"title": "Save the combined list", "partner_a_instruction": "Name the playlist.", "partner_b_instruction": "Star your favourite."},
+                ],
+            },
+        ]
+        for t in task_seed:
+            await db.love_tasks.insert_one({
+                "id": str(uuid.uuid4()),
+                "title": t["title"], "description": t["description"], "category": t["category"],
+                "estimated_minutes": t["estimated_minutes"], "media_url": "", "is_active": True,
+                "steps": [{"id": str(uuid.uuid4()), **s} for s in t["steps"]],
+                "created_at": now_utc().isoformat(),
+            })
+        logger.info("Seeded love tasks.")
+
+    # Seed learning playlists
+    if await db.learning_playlists.count_documents({}) == 0:
+        lp_seed = [
+            {"title": "Couple Yoga Flow", "description": "Gentle 20-minute partner yoga routine.", "category": "yoga", "youtube_url": "https://www.youtube.com/playlist?list=PLYYyfU48f-e_qL-7q5RzXpY-CJt3y56ws",
+             "thumbnail_url": "https://images.unsplash.com/photo-1545389336-cf090694435e?auto=format&fit=crop&w=600&q=80"},
+            {"title": "Partner Dance Basics", "description": "Learn a simple slow dance together.", "category": "dance", "youtube_url": "https://www.youtube.com/results?search_query=couple+dance+for+beginners",
+             "thumbnail_url": "https://images.unsplash.com/photo-1519125323398-675f0ddb6308?auto=format&fit=crop&w=600&q=80"},
+            {"title": "Couple Workout 15-min", "description": "Bodyweight routine you can do at home.", "category": "fitness", "youtube_url": "https://www.youtube.com/results?search_query=couple+workout+at+home",
+             "thumbnail_url": "https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=600&q=80"},
+            {"title": "Breathwork & Presence", "description": "Guided breathwork for couples.", "category": "wellness", "youtube_url": "https://www.youtube.com/results?search_query=couple+breathwork",
+             "thumbnail_url": "https://images.unsplash.com/photo-1599447421416-3414500d18a5?auto=format&fit=crop&w=600&q=80"},
+        ]
+        for p in lp_seed:
+            await db.learning_playlists.insert_one({"id": str(uuid.uuid4()), **p, "is_active": True, "created_at": now_utc().isoformat()})
+        logger.info("Seeded learning playlists.")
+
+    # Seed demo couple (Partner A + Partner B, pre-linked) with password Admin@1a
+    a = await db.users.find_one({"email": DEMO_A_EMAIL})
     if await db.products.count_documents({}) == 0:
         store_seed = [
             # Decks — digital codes linked to existing decks
@@ -1086,6 +1177,415 @@ class RazorpaySettingsIn(BaseModel):
     enabled: bool = False
 
 
+# -------- Love Tasks --------
+class TaskStepIn(BaseModel):
+    title: str
+    partner_a_instruction: str = ""
+    partner_b_instruction: str = ""
+
+
+class LoveTaskIn(BaseModel):
+    title: str
+    description: str
+    steps: List[TaskStepIn]
+    media_url: Optional[str] = ""  # e.g., youtube link
+    category: str = "romantic"
+    estimated_minutes: int = 30
+    is_active: bool = True
+
+
+class TaskAcceptIn(BaseModel):
+    task_id: str
+    scheduled_for: Optional[str] = None  # iso date
+
+
+class TaskUpdateIn(BaseModel):
+    action: Literal["complete", "skip", "reschedule"]
+    scheduled_for: Optional[str] = None
+    completed_step_ids: Optional[List[str]] = None
+
+
+# -------- Notebook --------
+class NotebookIn(BaseModel):
+    title: str = ""
+    body: str
+    mood: Optional[str] = None
+
+
+# -------- Calendar --------
+class CalendarEventIn(BaseModel):
+    title: str
+    date: str  # ISO date
+    category: Literal["birthday", "anniversary", "date", "reminder"] = "reminder"
+    note: Optional[str] = ""
+    remind_days_before: int = 0
+
+
+# -------- Chat --------
+class ChatMessageIn(BaseModel):
+    body: str = ""
+    media_url: Optional[str] = None  # data URI ok
+    media_type: Optional[Literal["image", "video"]] = None
+
+
+# -------- Learning --------
+class LearningPlaylistIn(BaseModel):
+    title: str
+    description: str = ""
+    category: str = "wellness"
+    youtube_url: str
+    thumbnail_url: str = ""
+    is_active: bool = True
+
+
+# -------- Love Task endpoints --------
+async def _couple_id_for(user: dict) -> Optional[str]:
+    return user.get("couple_id")
+
+
+@api.get("/tasks")
+async def list_tasks(user: dict = Depends(get_current_user)):
+    items = []
+    async for t in db.love_tasks.find({"is_active": True}).sort("created_at", -1):
+        items.append(sanitize(t))
+    return {"tasks": items}
+
+
+@api.get("/tasks/today")
+async def today_task(user: dict = Depends(get_current_user)):
+    # Deterministic pick per user per day
+    items = []
+    async for t in db.love_tasks.find({"is_active": True}):
+        items.append(sanitize(t))
+    if not items:
+        return {"task": None, "assignment": None}
+    seed = int(now_utc().strftime("%Y%m%d")) + sum(ord(c) for c in user["id"][:6])
+    rnd = random.Random(seed)
+    task = rnd.choice(items)
+    # Check if user has an assignment for today
+    today_iso = now_utc().strftime("%Y-%m-%d")
+    assignment = await db.task_assignments.find_one({"user_id": user["id"], "task_id": task["id"], "scheduled_for": today_iso})
+    return {"task": task, "assignment": sanitize(assignment) if assignment else None}
+
+
+@api.post("/tasks/accept")
+async def accept_task(body: TaskAcceptIn, user: dict = Depends(get_current_user)):
+    task = await db.love_tasks.find_one({"id": body.task_id, "is_active": True})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    scheduled_for = body.scheduled_for or now_utc().strftime("%Y-%m-%d")
+    existing = await db.task_assignments.find_one({"user_id": user["id"], "task_id": body.task_id, "scheduled_for": scheduled_for})
+    if existing:
+        return {"assignment": sanitize(existing)}
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "couple_id": user.get("couple_id"),
+        "task_id": body.task_id,
+        "scheduled_for": scheduled_for,
+        "status": "accepted",
+        "completed_step_ids": [],
+        "created_at": now_utc().isoformat(),
+        "updated_at": now_utc().isoformat(),
+    }
+    await db.task_assignments.insert_one(doc)
+    return {"assignment": sanitize(doc)}
+
+
+@api.patch("/tasks/assignments/{assignment_id}")
+async def update_assignment(assignment_id: str, body: TaskUpdateIn, user: dict = Depends(get_current_user)):
+    asg = await db.task_assignments.find_one({"id": assignment_id, "user_id": user["id"]})
+    if not asg:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    update: dict = {"updated_at": now_utc().isoformat()}
+    if body.action == "complete":
+        update["status"] = "completed"
+        update["completed_at"] = now_utc().isoformat()
+    elif body.action == "skip":
+        update["status"] = "skipped"
+    elif body.action == "reschedule":
+        update["status"] = "rescheduled"
+        update["scheduled_for"] = body.scheduled_for or (now_utc() + timedelta(days=1)).strftime("%Y-%m-%d")
+    if body.completed_step_ids is not None:
+        update["completed_step_ids"] = body.completed_step_ids
+    await db.task_assignments.update_one({"id": assignment_id}, {"$set": update})
+    asg = await db.task_assignments.find_one({"id": assignment_id})
+    return {"assignment": sanitize(asg)}
+
+
+@api.get("/tasks/assignments")
+async def my_assignments(status: Optional[str] = None, user: dict = Depends(get_current_user)):
+    q = {"user_id": user["id"]}
+    if status:
+        q["status"] = status
+    items = []
+    async for a in db.task_assignments.find(q).sort("scheduled_for", -1).limit(50):
+        task = await db.love_tasks.find_one({"id": a["task_id"]})
+        items.append({**sanitize(a), "task": sanitize(task) if task else None})
+    return {"assignments": items}
+
+
+@api.get("/tasks/upcoming")
+async def upcoming_tasks(user: dict = Depends(get_current_user)):
+    today_iso = now_utc().strftime("%Y-%m-%d")
+    items = []
+    async for a in db.task_assignments.find({"user_id": user["id"], "status": {"$in": ["accepted", "rescheduled"]}, "scheduled_for": {"$gte": today_iso}}).sort("scheduled_for", 1).limit(10):
+        task = await db.love_tasks.find_one({"id": a["task_id"]})
+        items.append({**sanitize(a), "task": sanitize(task) if task else None})
+    return {"upcoming": items}
+
+
+# -------- Analytics --------
+@api.get("/analytics/love")
+async def love_analytics(user: dict = Depends(get_current_user)):
+    week_start = (now_utc() - timedelta(days=7)).isoformat()
+    tasks_completed = await db.task_assignments.count_documents({"user_id": user["id"], "status": "completed", "completed_at": {"$gte": week_start}})
+    all_completed = await db.task_assignments.count_documents({"user_id": user["id"], "status": "completed"})
+    # Active days in last 7 days (any activity)
+    active_dates = set()
+    async for a in db.activities.find({"user_id": user["id"], "timestamp": {"$gte": week_start}}):
+        active_dates.add(a["timestamp"][:10])
+    async for a in db.task_assignments.find({"user_id": user["id"], "updated_at": {"$gte": week_start}}):
+        active_dates.add(a["updated_at"][:10])
+    notes_count = await db.notebook_entries.count_documents({"couple_id": user.get("couple_id") or "__none__"})
+    # Emotional message
+    if tasks_completed >= 5:
+        message = f"You've created {tasks_completed} meaningful moments this week ❤️"
+    elif tasks_completed >= 1:
+        message = f"A gentle rhythm is forming — {tasks_completed} this week."
+    else:
+        message = "This week is a fresh page. Try one task today."
+    return {
+        "tasks_completed_week": tasks_completed,
+        "tasks_completed_total": all_completed,
+        "active_days_week": len(active_dates),
+        "notebook_entries": notes_count,
+        "message": message,
+    }
+
+
+# -------- Notebook (couple shared) --------
+@api.get("/notebook")
+async def list_notebook(user: dict = Depends(get_current_user)):
+    cid = user.get("couple_id")
+    if not cid:
+        return {"entries": []}
+    items = []
+    async for n in db.notebook_entries.find({"couple_id": cid}).sort("created_at", -1):
+        items.append(sanitize(n))
+    return {"entries": items}
+
+
+@api.post("/notebook")
+async def add_notebook(body: NotebookIn, user: dict = Depends(get_current_user)):
+    if not user.get("couple_id"):
+        raise HTTPException(status_code=400, detail="Link a partner first")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "couple_id": user["couple_id"],
+        "author_id": user["id"],
+        "author_name": user["name"],
+        "title": body.title,
+        "body": body.body,
+        "mood": body.mood,
+        "created_at": now_utc().isoformat(),
+    }
+    await db.notebook_entries.insert_one(doc)
+    return {"entry": sanitize(doc)}
+
+
+@api.delete("/notebook/{entry_id}")
+async def delete_notebook(entry_id: str, user: dict = Depends(get_current_user)):
+    n = await db.notebook_entries.find_one({"id": entry_id})
+    if not n or n.get("author_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Not yours to delete")
+    await db.notebook_entries.delete_one({"id": entry_id})
+    return {"ok": True}
+
+
+# -------- Calendar (couple shared) --------
+@api.get("/calendar")
+async def list_calendar(user: dict = Depends(get_current_user)):
+    cid = user.get("couple_id")
+    items = []
+    q = {"couple_id": cid} if cid else {"user_id": user["id"]}
+    async for e in db.calendar_events.find(q).sort("date", 1):
+        items.append(sanitize(e))
+    return {"events": items}
+
+
+@api.post("/calendar")
+async def add_calendar(body: CalendarEventIn, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "couple_id": user.get("couple_id"),
+        "user_id": user["id"],
+        "title": body.title,
+        "date": body.date,
+        "category": body.category,
+        "note": body.note,
+        "remind_days_before": body.remind_days_before,
+        "created_at": now_utc().isoformat(),
+    }
+    await db.calendar_events.insert_one(doc)
+    return {"event": sanitize(doc)}
+
+
+@api.delete("/calendar/{event_id}")
+async def delete_calendar(event_id: str, user: dict = Depends(get_current_user)):
+    e = await db.calendar_events.find_one({"id": event_id})
+    if not e:
+        raise HTTPException(status_code=404, detail="Not found")
+    cid = user.get("couple_id")
+    if (e.get("couple_id") and e["couple_id"] != cid) and e.get("user_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Not yours")
+    await db.calendar_events.delete_one({"id": event_id})
+    return {"ok": True}
+
+
+# -------- Couple chat --------
+@api.get("/chat/messages")
+async def list_chat(since: Optional[str] = None, user: dict = Depends(get_current_user)):
+    cid = user.get("couple_id")
+    if not cid:
+        return {"messages": []}
+    q: dict = {"couple_id": cid}
+    if since:
+        q["created_at"] = {"$gt": since}
+    items = []
+    async for m in db.chat_messages.find(q).sort("created_at", 1).limit(200):
+        items.append(sanitize(m))
+    return {"messages": items}
+
+
+@api.post("/chat/messages")
+async def send_chat(body: ChatMessageIn, user: dict = Depends(get_current_user)):
+    cid = user.get("couple_id")
+    if not cid:
+        raise HTTPException(status_code=400, detail="Link a partner first")
+    if not body.body and not body.media_url:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    # Clamp media size (base64 ~1.5MB limit)
+    if body.media_url and len(body.media_url) > 2_500_000:
+        raise HTTPException(status_code=413, detail="Media too large (max ~1.8MB)")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "couple_id": cid,
+        "sender_id": user["id"],
+        "sender_name": user["name"],
+        "body": body.body[:2000],
+        "media_url": body.media_url,
+        "media_type": body.media_type,
+        "created_at": now_utc().isoformat(),
+    }
+    await db.chat_messages.insert_one(doc)
+    # Notify partner
+    couple = await db.couples.find_one({"id": cid})
+    partner_id = couple.get("partner_b_id") if couple and user["id"] == couple.get("partner_a_id") else (couple.get("partner_a_id") if couple else None)
+    if partner_id:
+        await _push_notification(partner_id, "New message", body.body[:80] or "Media shared", kind="chat", ref_id=doc["id"])
+    return {"message": sanitize(doc)}
+
+
+# -------- Learning hub --------
+@api.get("/learning")
+async def list_learning(user: dict = Depends(get_current_user)):
+    items = []
+    async for p in db.learning_playlists.find({"is_active": True}).sort("category", 1):
+        items.append(sanitize(p))
+    return {"playlists": items}
+
+
+# -------- Notifications --------
+async def _push_notification(user_id: str, title: str, body: str, kind: str = "general", ref_id: Optional[str] = None):
+    doc = {
+        "id": str(uuid.uuid4()), "user_id": user_id, "title": title, "body": body,
+        "kind": kind, "ref_id": ref_id, "is_read": False, "created_at": now_utc().isoformat(),
+    }
+    await db.notifications.insert_one(doc)
+
+
+@api.get("/notifications")
+async def list_notifications(user: dict = Depends(get_current_user)):
+    items = []
+    async for n in db.notifications.find({"user_id": user["id"]}).sort("created_at", -1).limit(50):
+        items.append(sanitize(n))
+    unread = await db.notifications.count_documents({"user_id": user["id"], "is_read": False})
+    return {"notifications": items, "unread": unread}
+
+
+@api.post("/notifications/read-all")
+async def read_all(user: dict = Depends(get_current_user)):
+    await db.notifications.update_many({"user_id": user["id"], "is_read": False}, {"$set": {"is_read": True}})
+    return {"ok": True}
+
+
+# -------- Admin: love tasks + learning --------
+@api.get("/admin/tasks")
+async def admin_tasks(user: dict = Depends(require_admin)):
+    items = []
+    async for t in db.love_tasks.find().sort("created_at", -1):
+        items.append(sanitize(t))
+    return {"tasks": items}
+
+
+@api.post("/admin/tasks")
+async def admin_create_task(body: LoveTaskIn, user: dict = Depends(require_admin)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        **body.dict(),
+        "steps": [{"id": str(uuid.uuid4()), **s.dict()} for s in body.steps],
+        "created_at": now_utc().isoformat(),
+    }
+    # re-shape after dict: steps were dicts already from spread; fix:
+    doc["steps"] = [{"id": str(uuid.uuid4()), **(s if isinstance(s, dict) else s.dict())} for s in body.steps]
+    await db.love_tasks.insert_one(doc)
+    return {"task": sanitize(doc)}
+
+
+@api.patch("/admin/tasks/{task_id}")
+async def admin_update_task(task_id: str, body: LoveTaskIn, user: dict = Depends(require_admin)):
+    payload = body.dict()
+    payload["steps"] = [{"id": str(uuid.uuid4()), **(s if isinstance(s, dict) else s.dict())} for s in body.steps]
+    await db.love_tasks.update_one({"id": task_id}, {"$set": payload})
+    t = await db.love_tasks.find_one({"id": task_id})
+    return {"task": sanitize(t)}
+
+
+@api.delete("/admin/tasks/{task_id}")
+async def admin_delete_task(task_id: str, user: dict = Depends(require_admin)):
+    await db.love_tasks.delete_one({"id": task_id})
+    return {"ok": True}
+
+
+@api.get("/admin/learning")
+async def admin_learning(user: dict = Depends(require_admin)):
+    items = []
+    async for p in db.learning_playlists.find().sort("category", 1):
+        items.append(sanitize(p))
+    return {"playlists": items}
+
+
+@api.post("/admin/learning")
+async def admin_create_learning(body: LearningPlaylistIn, user: dict = Depends(require_admin)):
+    doc = {"id": str(uuid.uuid4()), **body.dict(), "created_at": now_utc().isoformat()}
+    await db.learning_playlists.insert_one(doc)
+    return {"playlist": sanitize(doc)}
+
+
+@api.patch("/admin/learning/{playlist_id}")
+async def admin_update_learning(playlist_id: str, body: LearningPlaylistIn, user: dict = Depends(require_admin)):
+    await db.learning_playlists.update_one({"id": playlist_id}, {"$set": body.dict()})
+    p = await db.learning_playlists.find_one({"id": playlist_id})
+    return {"playlist": sanitize(p)}
+
+
+@api.delete("/admin/learning/{playlist_id}")
+async def admin_delete_learning(playlist_id: str, user: dict = Depends(require_admin)):
+    await db.learning_playlists.delete_one({"id": playlist_id})
+    return {"ok": True}
+
+
 # -------- Store / Products --------
 PRODUCT_CATEGORIES = ["decks", "gifts", "wellness"]
 
@@ -1295,6 +1795,9 @@ async def admin_orders_list(user: dict = Depends(require_admin)):
 async def admin_orders_update(order_id: str, body: OrderStatusIn, user: dict = Depends(require_admin)):
     await db.orders.update_one({"id": order_id}, {"$set": {"status": body.status, "updated_at": now_utc().isoformat()}})
     o = await db.orders.find_one({"id": order_id})
+    # Notify user of status change
+    if o:
+        await _push_notification(o["user_id"], f"Order {body.status}", f"Your order #{o['id'][:8].upper()} is now {body.status}.", kind="order", ref_id=o["id"])
     return {"order": sanitize(o)}
 
 
