@@ -29,10 +29,13 @@ export default function Subscription() {
   useEffect(() => {
     (async () => {
       try {
-        const [p, rz] = await Promise.all([api.get("/subscription/plans-v2"), api.get("/subscription/razorpay/config")]);
+        const p = await api.get("/subscription/plans-v2");
         setTiers(p.data.tiers || []);
-        setRazorpay(rz.data);
       } catch (e) { setErr(formatApiError(e)); }
+      try {
+        const rz = await api.get("/subscription/razorpay/config");
+        setRazorpay(rz.data);
+      } catch {}
     })();
   }, []);
 
