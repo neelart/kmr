@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../src/auth";
 import { Heading, Body, Label } from "../../src/ui";
+import { ScanFAB } from "../../src/scan-fab";
 import api from "../../src/api";
 
 const { width } = Dimensions.get("window");
@@ -29,7 +30,7 @@ export default function DecksTab() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={["top"]}>
       <ScrollView
-        contentContainerStyle={{ padding: 24, paddingBottom: 80 }}
+        contentContainerStyle={{ padding: 24, paddingBottom: 120 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
         <Label>Kamoraa</Label>
@@ -79,6 +80,7 @@ export default function DecksTab() {
           );
         })}
       </ScrollView>
+      <ScanFAB bottom={92} />
     </SafeAreaView>
   );
 }

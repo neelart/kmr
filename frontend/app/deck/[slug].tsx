@@ -8,7 +8,7 @@ import { Heading, Body, Label, Button, Card } from "../../src/ui";
 import api, { formatApiError } from "../../src/api";
 
 export default function DeckDetail() {
-  const { slug } = useLocalSearchParams<{ slug: string }>();
+  const { slug, shuffle: shuffleParam } = useLocalSearchParams<{ slug: string; shuffle?: string }>();
   const { theme, user } = useAuth();
   const router = useRouter();
   const [deck, setDeck] = useState<any>(null);
@@ -29,6 +29,16 @@ export default function DeckDetail() {
   }, [slug]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Auto-shuffle once deck loads when coming from FAB
+  useEffect(() => {
+    if (shuffleParam === "1" && deck?.cards?.length) {
+      const next = Math.floor(Math.random() * deck.cards.length);
+      setIdx(next);
+      doFlip(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deck?.id, shuffleParam]);
 
   const doFlip = (to: boolean) => {
     setFlipped(to);
@@ -136,9 +146,14 @@ export default function DeckDetail() {
 
                   <View style={{ marginTop: 18, backgroundColor: theme.colors.primary, borderRadius: 14, padding: 16 }} testID="card-role-content">
                     <Label style={{ color: theme.colors.gold }}>
-                      {viewAs === "me"
-                        ? roleIsA ? "For Partner A (you)" : "For Partner B (you)"
-                        : roleIsA ? "For Partner B" : "For Partner A"}
+                      {(() => {
+                        const myEnergy = user?.energy_role;
+                        const otherEnergy = myEnergy === "masculine" ? "feminine" : myEnergy === "feminine" ? "masculine" : null;
+                        if (viewAs === "me") {
+                          return myEnergy ? `For your ${myEnergy} energy` : roleIsA ? "For Partner A (you)" : "For Partner B (you)";
+                        }
+                        return otherEnergy ? `For their ${otherEnergy} energy` : roleIsA ? "For Partner B" : "For Partner A";
+                      })()}
                     </Label>
                     <Body style={{ color: "#FFF", marginTop: 8, fontSize: 14, lineHeight: 22 }}>
                       {viewAs === "me" ? myContent : partnerContent}

@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
-import { View, ScrollView, TouchableOpacity, Image } from "react-native";
+import React, { useCallback, useEffect, useState } from "react";
+import { View, ScrollView, TouchableOpacity } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../src/auth";
 import { Heading, Body, Label, Button, Card } from "../../src/ui";
@@ -12,44 +12,67 @@ export default function TaskDetail() {
   const { theme, user } = useAuth();
   const router = useRouter();
   const [task, setTask] = useState<any>(null);
-  const [assignment, setAssignment] = useState<any>(null);
-  const [completed, setCompleted] = useState<string[]>([]);
+  const [mine, setMine] = useState<any>(null);
+  const [partner, setPartner] = useState<any>(null);
+  const [partnerInfo, setPartnerInfo] = useState<any>(null);
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const energy = user?.energy_role;
   const roleIsA = user?.role !== "partner_b";
+  const myRoleLabel = energy === "masculine" ? "For your masculine energy" : energy === "feminine" ? "For your feminine energy" : roleIsA ? "For Partner A (you)" : "For Partner B (you)";
+  const partnerEnergy = partnerInfo?.energy_role;
+  const partnerLabel = partnerEnergy === "masculine" ? "For their masculine energy" : partnerEnergy === "feminine" ? "For their feminine energy" : roleIsA ? "For Partner B" : "For Partner A";
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
-      const [tList, aList] = await Promise.all([api.get("/tasks"), api.get("/tasks/assignments")]);
-      const t = (tList.data.tasks || []).find((x: any) => x.id === id);
-      setTask(t);
-      const a = (aList.data.assignments || []).find((x: any) => x.task_id === id && ["accepted", "rescheduled"].includes(x.status));
-      if (a) { setAssignment(a); setCompleted(a.completed_step_ids || []); }
+      const { data } = await api.get(`/tasks/${id}/progress`);
+      setTask(data.task);
+      setMine(data.mine);
+      setPartner(data.partner);
+      setPartnerInfo(data.partner_info);
     } catch (e) { setErr(formatApiError(e)); }
-  };
+  }, [id]);
 
-  useEffect(() => { load(); }, [id]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  // Poll partner updates every 6s while on screen
+  useEffect(() => {
+    const t = setInterval(load, 6000);
+    return () => clearInterval(t);
+  }, [load]);
 
   const ensureAssignment = async () => {
-    if (assignment) return assignment;
+    if (mine) return mine;
     const { data } = await api.post("/tasks/accept", { task_id: id });
-    setAssignment(data.assignment);
+    setMine(data.assignment);
     return data.assignment;
   };
 
   const toggleStep = async (sid: string) => {
-    const a = await ensureAssignment();
-    const next = completed.includes(sid) ? completed.filter((x) => x !== sid) : [...completed, sid];
-    setCompleted(next);
-    try { await api.patch(`/tasks/assignments/${a.id}`, { action: "reschedule", scheduled_for: a.scheduled_for, completed_step_ids: next }); } catch {}
+    if (busy) return;
+    setBusy(true);
+    try {
+      const a = await ensureAssignment();
+      const done = !(mine?.completed_step_ids || []).includes(sid);
+      const { data } = await api.post(`/tasks/assignments/${a.id}/check-step`, { step_id: sid, done });
+      setMine(data.assignment);
+    } catch (e) { setErr(formatApiError(e)); }
+    finally { setBusy(false); }
   };
 
   const complete = async () => {
     const a = await ensureAssignment();
-    await api.patch(`/tasks/assignments/${a.id}`, { action: "complete", completed_step_ids: task.steps.map((s: any) => s.id) });
+    await api.patch(`/tasks/assignments/${a.id}`, { action: "complete", completed_step_ids: (task?.steps || []).map((s: any) => s.id) });
     router.replace("/(tabs)");
   };
 
   if (!task) return <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} />;
+
+  const myDone: string[] = mine?.completed_step_ids || [];
+  const partnerDone: string[] = partner?.completed_step_ids || [];
+  const allSteps: any[] = task.steps || [];
+  const allDoneMine = allSteps.length > 0 && allSteps.every((s: any) => myDone.includes(s.id));
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={["top"]}>
@@ -61,21 +84,44 @@ export default function TaskDetail() {
         <Heading size="xl" style={{ marginTop: 6 }}>{task.title}</Heading>
         <Body muted style={{ marginTop: 8 }}>{task.description}</Body>
 
+        {partnerInfo ? (
+          <Card style={{ marginTop: 14, backgroundColor: theme.colors.surfaceElevated }}>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: theme.colors.primary, alignItems: "center", justifyContent: "center" }}>
+                <Body style={{ color: "#FFF", fontWeight: "700" }}>{partnerInfo.name?.[0]?.toUpperCase()}</Body>
+              </View>
+              <View style={{ marginLeft: 10, flex: 1 }}>
+                <Body style={{ fontWeight: "700" }}>{partnerInfo.name}</Body>
+                <Body muted style={{ fontSize: 11 }}>{partner ? `${partnerDone.length}/${allSteps.length} steps done` : "hasn't started yet"}</Body>
+              </View>
+            </View>
+          </Card>
+        ) : null}
+
         <View style={{ marginTop: 22, gap: 10 }}>
-          {task.steps.map((s: any, i: number) => {
-            const done = completed.includes(s.id);
+          {allSteps.map((s: any, i: number) => {
+            const doneMe = myDone.includes(s.id);
+            const donePartner = partnerDone.includes(s.id);
             const instr = roleIsA ? s.partner_a_instruction : s.partner_b_instruction;
             return (
-              <Card key={s.id} testID={`step-${i}`} style={{ opacity: done ? 0.7 : 1, borderColor: done ? theme.colors.success : theme.colors.border }}>
+              <Card key={s.id} testID={`step-${i}`} style={{ opacity: doneMe ? 0.85 : 1, borderColor: doneMe ? theme.colors.success : theme.colors.border }}>
                 <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
-                  <TouchableOpacity onPress={() => toggleStep(s.id)} testID={`step-toggle-${i}`} style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: done ? theme.colors.success : theme.colors.border, backgroundColor: done ? theme.colors.success : "transparent", alignItems: "center", justifyContent: "center", marginTop: 2 }}>
-                    {done ? <Ionicons name="checkmark" size={14} color="#FFF" /> : null}
+                  <TouchableOpacity onPress={() => toggleStep(s.id)} testID={`step-toggle-${i}`} style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: doneMe ? theme.colors.success : theme.colors.border, backgroundColor: doneMe ? theme.colors.success : "transparent", alignItems: "center", justifyContent: "center", marginTop: 2 }}>
+                    {doneMe ? <Ionicons name="checkmark" size={14} color="#FFF" /> : null}
                   </TouchableOpacity>
                   <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Body style={{ fontWeight: "700", fontSize: 15, textDecorationLine: done ? "line-through" : "none" }}>{i + 1}. {s.title}</Body>
+                    <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}>
+                      <Body style={{ fontWeight: "700", fontSize: 15, textDecorationLine: doneMe ? "line-through" : "none", flex: 1 }}>{i + 1}. {s.title}</Body>
+                      {donePartner ? (
+                        <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: theme.colors.goldSubtle, borderRadius: 9999, paddingHorizontal: 8, paddingVertical: 2, marginLeft: 6 }}>
+                          <Ionicons name="heart" size={10} color={theme.colors.primary} />
+                          <Body style={{ fontSize: 10, color: theme.colors.primary, marginLeft: 4, fontWeight: "700" }}>{partnerInfo?.name?.split(" ")[0] || "Partner"} done</Body>
+                        </View>
+                      ) : null}
+                    </View>
                     <View style={{ marginTop: 8, backgroundColor: theme.colors.surfaceElevated, padding: 10, borderRadius: 10 }}>
                       <Body style={{ fontSize: 11, color: theme.colors.gold, letterSpacing: 1, fontWeight: "700", textTransform: "uppercase" }}>
-                        {roleIsA ? "For Partner A (you)" : "For Partner B (you)"}
+                        {myRoleLabel}
                       </Body>
                       <Body style={{ marginTop: 4, fontSize: 13, lineHeight: 19 }}>{instr || "—"}</Body>
                     </View>
@@ -88,8 +134,8 @@ export default function TaskDetail() {
 
         {err ? <Body style={{ color: theme.colors.error, marginTop: 10 }}>{err}</Body> : null}
         <View style={{ height: 20 }} />
-        <Button title="Mark task completed" onPress={complete} testID="task-complete" />
-        <Body muted style={{ textAlign: "center", fontSize: 11, marginTop: 10 }}>Partner sees their own instructions on their device.</Body>
+        <Button title={allDoneMine ? "Mark task completed ✓" : "Mark task completed"} onPress={complete} testID="task-complete" />
+        <Body muted style={{ textAlign: "center", fontSize: 11, marginTop: 10 }}>Steps sync between partners live. {partnerLabel.toLowerCase()}.</Body>
       </ScrollView>
     </SafeAreaView>
   );

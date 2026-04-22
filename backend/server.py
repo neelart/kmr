@@ -157,6 +157,7 @@ class UpdateProfileIn(BaseModel):
     name: Optional[str] = None
     preferences: Optional[PreferencesIn] = None
     theme: Optional[Literal["light", "dark", "system"]] = None
+    energy_role: Optional[Literal["masculine", "feminine"]] = None
 
 
 class LinkPartnerIn(BaseModel):
@@ -199,7 +200,11 @@ class RedeemCodeIn(BaseModel):
 
 
 class SubscribeIn(BaseModel):
-    plan: Literal["monthly", "yearly", "kamasutra"]
+    plan: Literal[
+        "monthly", "yearly", "kamasutra",
+        "pro_love_monthly", "pro_love_yearly",
+        "unlimited_love_monthly", "unlimited_love_yearly",
+    ]
 
 
 # -------- Startup & Seed --------
@@ -706,6 +711,8 @@ async def update_me(body: UpdateProfileIn, user: dict = Depends(get_current_user
         update["preferences"] = body.preferences.dict()
     if body.theme is not None:
         update["theme"] = body.theme
+    if body.energy_role is not None:
+        update["energy_role"] = body.energy_role
     if update:
         await db.users.update_one({"id": user["id"]}, {"$set": update})
     new_user = await db.users.find_one({"id": user["id"]})
@@ -772,12 +779,13 @@ async def my_couple(user: dict = Depends(get_current_user)):
 
 # -------- Decks & Cards --------
 def _user_unlock_level(user: dict) -> int:
-    # Free=0 blooming. monthly/yearly subscribers unlock 1 & 2. kamasutra premium=3.
+    # Free=0 (blooming). pro_love / legacy monthly,yearly unlock level 2 (blooming + romance).
+    # unlimited_love / kamasutra add-on / legacy premium unlock level 3 (all decks).
     tier = user.get("subscription_tier", "free")
     unlocked_addon = user.get("kamasutra_unlocked", False)
-    if tier == "premium" or unlocked_addon:
+    if unlocked_addon or tier in ("premium", "unlimited_love"):
         return 3
-    if tier in ("monthly", "yearly"):
+    if tier in ("monthly", "yearly", "pro_love"):
         return 2
     return 0
 
@@ -905,11 +913,24 @@ async def daily_feed(user: dict = Depends(get_current_user)):
     items = []
     async for i in db.daily_feed_items.find({"is_active": True}):
         items.append(sanitize(i))
-    # Pick 1 idea of the day deterministic by date + user
-    seed = int(now_utc().strftime("%Y%m%d")) + sum(ord(c) for c in user["id"][:8])
-    rnd = random.Random(seed)
-    idea = rnd.choice(items) if items else None
-    return {"today": idea, "feed": items}
+    # Deterministic pick by date + user; ensure partner gets a different one
+    day_seed = int(now_utc().strftime("%Y%m%d"))
+    rnd = random.Random(day_seed + sum(ord(c) for c in user["id"][:8]))
+    today_item = rnd.choice(items) if items else None
+    partner_item = None
+    cid = user.get("couple_id")
+    if cid and items:
+        couple = await db.couples.find_one({"id": cid})
+        if couple:
+            partner_id = couple.get("partner_b_id") if user["id"] == couple.get("partner_a_id") else couple.get("partner_a_id")
+            if partner_id:
+                rnd_p = random.Random(day_seed + sum(ord(c) for c in partner_id[:8]))
+                partner_item = rnd_p.choice(items)
+                # Ensure different from today_item if we have at least 2 items
+                if today_item and partner_item and partner_item.get("id") == today_item.get("id") and len(items) > 1:
+                    rest = [x for x in items if x.get("id") != today_item.get("id")]
+                    partner_item = rnd_p.choice(rest)
+    return {"today": today_item, "partner_today": partner_item, "feed": items}
 
 
 # -------- Unlock codes --------
@@ -929,7 +950,22 @@ async def redeem_unlock(body: RedeemCodeIn, user: dict = Depends(get_current_use
 
 
 # -------- Subscription (mock) --------
-PLAN_PRICING = {"monthly": 399, "yearly": 3499, "kamasutra": 999}
+PLAN_PRICING = {
+    "monthly": 399, "yearly": 3499, "kamasutra": 999,
+    "pro_love_monthly": 199, "pro_love_yearly": 1799,
+    "unlimited_love_monthly": 399, "unlimited_love_yearly": 3499,
+}
+PLAN_DAYS = {
+    "monthly": 30, "yearly": 365, "kamasutra": 365,
+    "pro_love_monthly": 30, "pro_love_yearly": 365,
+    "unlimited_love_monthly": 30, "unlimited_love_yearly": 365,
+}
+PLAN_TIER = {
+    "monthly": "unlimited_love", "yearly": "unlimited_love",
+    "pro_love_monthly": "pro_love", "pro_love_yearly": "pro_love",
+    "unlimited_love_monthly": "unlimited_love", "unlimited_love_yearly": "unlimited_love",
+    "kamasutra": "kamasutra",
+}
 
 
 @api.get("/subscription/plans")
@@ -943,19 +979,86 @@ async def plans():
     }
 
 
+@api.get("/subscription/plans-v2")
+async def plans_v2():
+    def savings(monthly: int, yearly: int) -> int:
+        if monthly <= 0:
+            return 0
+        return max(0, int(round((1 - (yearly / (monthly * 12))) * 100)))
+
+    return {
+        "tiers": [
+            {
+                "tier": "free_love",
+                "label": "Free Love",
+                "is_free": True,
+                "tagline": "Start your journey together",
+                "features": [
+                    "Scan physical cards",
+                    "3 Truth & Dare per day",
+                    "Story game locked",
+                ],
+                "pricing": {"monthly": {"price_inr": 0, "price_usd": 0}, "yearly": {"price_inr": 0, "price_usd": 0}},
+            },
+            {
+                "tier": "pro_love",
+                "label": "Pro Love",
+                "tagline": "Go deeper with shuffle + curated decks",
+                "features": [
+                    "All Free Love features",
+                    "Shuffle digital deck",
+                    "Blooming + Romance unlocked",
+                    "Unlimited Truth & Dare",
+                ],
+                "pricing": {
+                    "monthly": {"price_inr": 199, "price_usd": 2.49, "plan": "pro_love_monthly"},
+                    "yearly": {"price_inr": 1799, "price_usd": 21.99, "plan": "pro_love_yearly"},
+                    "savings_pct": savings(199, 1799),
+                },
+            },
+            {
+                "tier": "unlimited_love",
+                "label": "Unlimited Love",
+                "tagline": "Every deck, every experience, unlocked",
+                "highlight": True,
+                "features": [
+                    "All Pro Love features",
+                    "All decks unlocked",
+                    "Unlimited shuffle",
+                    "All games unlocked",
+                    "Kamasutra included",
+                    "Future decks included",
+                ],
+                "pricing": {
+                    "monthly": {"price_inr": 399, "price_usd": 4.99, "plan": "unlimited_love_monthly"},
+                    "yearly": {"price_inr": 3499, "price_usd": 42.99, "plan": "unlimited_love_yearly"},
+                    "savings_pct": savings(399, 3499),
+                },
+            },
+            {
+                "tier": "kamasutra",
+                "label": "Kamasutra Add-on",
+                "is_addon": True,
+                "tagline": "One-time unlock of the premium Kamasutra deck",
+                "features": ["Premium Kamasutra deck", "Lifetime unlock on this account"],
+                "pricing": {
+                    "onetime": {"price_inr": 999, "price_usd": 11.99, "plan": "kamasutra"},
+                },
+            },
+        ]
+    }
+
+
 @api.post("/subscription/mock-purchase")
 async def mock_purchase(body: SubscribeIn, user: dict = Depends(get_current_user)):
     price = PLAN_PRICING[body.plan]
     start = now_utc()
-    if body.plan == "monthly":
-        end = start + timedelta(days=30)
-        tier = "monthly"
-    elif body.plan == "yearly":
-        end = start + timedelta(days=365)
-        tier = "yearly"
-    else:
-        end = start + timedelta(days=365)
+    days = PLAN_DAYS[body.plan]
+    end = start + timedelta(days=days)
+    if body.plan == "kamasutra":
         tier = user.get("subscription_tier", "free")
+    else:
+        tier = PLAN_TIER[body.plan]
     sub = {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
@@ -982,7 +1085,11 @@ async def my_sub(user: dict = Depends(get_current_user)):
 
 
 # -------- Payment helpers --------
-PLAN_CURRENCY_USD = {"monthly": 4.99, "yearly": 42.99, "kamasutra": 11.99}
+PLAN_CURRENCY_USD = {
+    "monthly": 4.99, "yearly": 42.99, "kamasutra": 11.99,
+    "pro_love_monthly": 2.49, "pro_love_yearly": 21.99,
+    "unlimited_love_monthly": 4.99, "unlimited_love_yearly": 42.99,
+}
 
 
 async def _get_razorpay_keys() -> dict:
@@ -992,18 +1099,26 @@ async def _get_razorpay_keys() -> dict:
     return {"key_id": doc.get("key_id", ""), "key_secret": doc.get("key_secret", ""), "enabled": doc.get("enabled", False)}
 
 
+async def _get_stripe_key() -> str:
+    """Admin-provided key overrides env fallback."""
+    doc = await db.app_settings.find_one({"key": "stripe"}) or {}
+    if doc.get("enabled", True) and doc.get("api_key"):
+        return str(doc.get("api_key") or "").strip()
+    return STRIPE_API_KEY
+
+
 async def _activate_subscription(user_id: str, plan: str, payment_id: str, provider: str, amount: float, currency: str):
     start = now_utc()
-    if plan == "monthly":
-        end = start + timedelta(days=30); tier = "monthly"
-    elif plan == "yearly":
-        end = start + timedelta(days=365); tier = "yearly"
+    days = PLAN_DAYS.get(plan, 30)
+    end = start + timedelta(days=days)
+    if plan == "kamasutra":
+        tier = None  # addon doesn't change tier
     else:
-        end = start + timedelta(days=365); tier = None  # kamasutra add-on
+        tier = PLAN_TIER.get(plan)
     sub = {
         "id": str(uuid.uuid4()), "user_id": user_id, "plan": plan,
         "start_date": start.isoformat(), "end_date": end.isoformat(),
-        "is_active": True, "price_inr": PLAN_PRICING[plan],
+        "is_active": True, "price_inr": PLAN_PRICING.get(plan, 0),
         "payment_id": payment_id, "provider": provider, "amount": amount, "currency": currency,
         "status": "succeeded",
     }
@@ -1017,18 +1132,23 @@ async def _activate_subscription(user_id: str, plan: str, payment_id: str, provi
 
 # -------- Stripe checkout --------
 class StripeCheckoutIn(BaseModel):
-    plan: Literal["monthly", "yearly", "kamasutra"]
+    plan: Literal[
+        "monthly", "yearly", "kamasutra",
+        "pro_love_monthly", "pro_love_yearly",
+        "unlimited_love_monthly", "unlimited_love_yearly",
+    ]
     origin_url: str
 
 
 @api.post("/subscription/stripe/checkout")
 async def stripe_checkout(body: StripeCheckoutIn, request: Request, user: dict = Depends(get_current_user)):
-    if not STRIPE_AVAILABLE or not STRIPE_API_KEY:
+    stripe_key = await _get_stripe_key()
+    if not STRIPE_AVAILABLE or not stripe_key:
         raise HTTPException(status_code=503, detail="Stripe is not configured")
     amount = PLAN_CURRENCY_USD[body.plan]
     host = str(request.base_url).rstrip("/")
     webhook_url = f"{host}/api/webhook/stripe"
-    sc = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=webhook_url)
+    sc = StripeCheckout(api_key=stripe_key, webhook_url=webhook_url)
     origin = body.origin_url.rstrip("/")
     success_url = f"{origin}/subscription?stripe_session_id={{CHECKOUT_SESSION_ID}}"
     cancel_url = f"{origin}/subscription?stripe_canceled=1"
@@ -1046,10 +1166,11 @@ async def stripe_checkout(body: StripeCheckoutIn, request: Request, user: dict =
 
 @api.get("/subscription/stripe/status/{session_id}")
 async def stripe_status(session_id: str, request: Request, user: dict = Depends(get_current_user)):
-    if not STRIPE_AVAILABLE or not STRIPE_API_KEY:
+    stripe_key = await _get_stripe_key()
+    if not STRIPE_AVAILABLE or not stripe_key:
         raise HTTPException(status_code=503, detail="Stripe is not configured")
     host = str(request.base_url).rstrip("/")
-    sc = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=f"{host}/api/webhook/stripe")
+    sc = StripeCheckout(api_key=stripe_key, webhook_url=f"{host}/api/webhook/stripe")
     tx = await db.payment_transactions.find_one({"session_id": session_id, "user_id": user["id"]})
     if not tx:
         raise HTTPException(status_code=404, detail="Transaction not found")
@@ -1081,12 +1202,13 @@ async def stripe_status(session_id: str, request: Request, user: dict = Depends(
 
 @app.post("/api/webhook/stripe")
 async def stripe_webhook(request: Request):
-    if not STRIPE_AVAILABLE or not STRIPE_API_KEY:
+    stripe_key = await _get_stripe_key()
+    if not STRIPE_AVAILABLE or not stripe_key:
         return {"ok": False}
     body = await request.body()
     sig = request.headers.get("Stripe-Signature", "")
     host = str(request.base_url).rstrip("/")
-    sc = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=f"{host}/api/webhook/stripe")
+    sc = StripeCheckout(api_key=stripe_key, webhook_url=f"{host}/api/webhook/stripe")
     try:
         ev = await sc.handle_webhook(body, sig)
     except Exception:
@@ -1094,15 +1216,22 @@ async def stripe_webhook(request: Request):
     if ev and ev.payment_status == "paid" and ev.session_id:
         tx = await db.payment_transactions.find_one({"session_id": ev.session_id})
         if tx and tx.get("payment_status") != "paid":
-            plan = tx.get("plan")
-            await _activate_subscription(tx["user_id"], plan, ev.session_id, "stripe", tx.get("amount", 0), tx.get("currency", "usd"))
+            if tx.get("plan"):
+                await _activate_subscription(tx["user_id"], tx["plan"], ev.session_id, "stripe", tx.get("amount", 0), tx.get("currency", "usd"))
+            elif tx.get("kamoraa_order_id"):
+                await db.orders.update_one({"id": tx["kamoraa_order_id"]}, {"$set": {"payment_status": "paid", "status": "processing", "updated_at": now_utc().isoformat()}})
+                await _push_notification(tx["user_id"], "Payment received", "We're preparing your order.", kind="order", ref_id=tx["kamoraa_order_id"])
             await db.payment_transactions.update_one({"session_id": ev.session_id}, {"$set": {"payment_status": "paid", "status": "complete", "updated_at": now_utc().isoformat()}})
     return {"ok": True}
 
 
 # -------- Razorpay --------
 class RazorpayOrderIn(BaseModel):
-    plan: Literal["monthly", "yearly", "kamasutra"]
+    plan: Literal[
+        "monthly", "yearly", "kamasutra",
+        "pro_love_monthly", "pro_love_yearly",
+        "unlimited_love_monthly", "unlimited_love_yearly",
+    ]
 
 
 class RazorpayVerifyIn(BaseModel):
@@ -1177,6 +1306,11 @@ class RazorpaySettingsIn(BaseModel):
     enabled: bool = False
 
 
+class StripeSettingsIn(BaseModel):
+    api_key: str = ""
+    enabled: bool = True
+
+
 # -------- Love Tasks --------
 class TaskStepIn(BaseModel):
     title: str
@@ -1205,11 +1339,24 @@ class TaskUpdateIn(BaseModel):
     completed_step_ids: Optional[List[str]] = None
 
 
+class TaskStepCheckIn(BaseModel):
+    step_id: str
+    done: bool
+
+
 # -------- Notebook --------
 class NotebookIn(BaseModel):
     title: str = ""
     body: str
     mood: Optional[str] = None
+    sync_with_partner: bool = True
+
+
+class NotebookUpdateIn(BaseModel):
+    title: Optional[str] = None
+    body: Optional[str] = None
+    mood: Optional[str] = None
+    sync_with_partner: Optional[bool] = None
 
 
 # -------- Calendar --------
@@ -1219,6 +1366,18 @@ class CalendarEventIn(BaseModel):
     category: Literal["birthday", "anniversary", "date", "reminder"] = "reminder"
     note: Optional[str] = ""
     remind_days_before: int = 0
+    reminder_at: Optional[str] = None  # ISO datetime (local device time)
+    sync_with_partner: bool = True
+
+
+class CalendarEventUpdateIn(BaseModel):
+    title: Optional[str] = None
+    date: Optional[str] = None
+    category: Optional[Literal["birthday", "anniversary", "date", "reminder"]] = None
+    note: Optional[str] = None
+    remind_days_before: Optional[int] = None
+    reminder_at: Optional[str] = None
+    sync_with_partner: Optional[bool] = None
 
 
 # -------- Chat --------
@@ -1253,19 +1412,32 @@ async def list_tasks(user: dict = Depends(get_current_user)):
 
 @api.get("/tasks/today")
 async def today_task(user: dict = Depends(get_current_user)):
-    # Deterministic pick per user per day
+    # Deterministic pick per COUPLE per day so partners share the same task
     items = []
     async for t in db.love_tasks.find({"is_active": True}):
         items.append(sanitize(t))
     if not items:
-        return {"task": None, "assignment": None}
-    seed = int(now_utc().strftime("%Y%m%d")) + sum(ord(c) for c in user["id"][:6])
+        return {"task": None, "assignment": None, "partner_assignment": None}
+    couple_seed_key = user.get("couple_id") or user["id"]
+    seed = int(now_utc().strftime("%Y%m%d")) + sum(ord(c) for c in couple_seed_key[:8])
     rnd = random.Random(seed)
     task = rnd.choice(items)
-    # Check if user has an assignment for today
     today_iso = now_utc().strftime("%Y-%m-%d")
     assignment = await db.task_assignments.find_one({"user_id": user["id"], "task_id": task["id"], "scheduled_for": today_iso})
-    return {"task": task, "assignment": sanitize(assignment) if assignment else None}
+    # Fetch partner assignment so the couple can sync step progress
+    partner_assignment = None
+    cid = user.get("couple_id")
+    if cid:
+        couple = await db.couples.find_one({"id": cid})
+        if couple:
+            partner_id = couple.get("partner_b_id") if user["id"] == couple.get("partner_a_id") else couple.get("partner_a_id")
+            if partner_id:
+                partner_assignment = await db.task_assignments.find_one({"user_id": partner_id, "task_id": task["id"], "scheduled_for": today_iso})
+    return {
+        "task": task,
+        "assignment": sanitize(assignment) if assignment else None,
+        "partner_assignment": sanitize(partner_assignment) if partner_assignment else None,
+    }
 
 
 @api.post("/tasks/accept")
@@ -1313,6 +1485,48 @@ async def update_assignment(assignment_id: str, body: TaskUpdateIn, user: dict =
     return {"assignment": sanitize(asg)}
 
 
+@api.post("/tasks/assignments/{assignment_id}/check-step")
+async def check_step(assignment_id: str, body: TaskStepCheckIn, user: dict = Depends(get_current_user)):
+    asg = await db.task_assignments.find_one({"id": assignment_id, "user_id": user["id"]})
+    if not asg:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    completed = set(asg.get("completed_step_ids", []) or [])
+    if body.done:
+        completed.add(body.step_id)
+    else:
+        completed.discard(body.step_id)
+    await db.task_assignments.update_one({"id": assignment_id}, {"$set": {"completed_step_ids": list(completed), "updated_at": now_utc().isoformat()}})
+    asg = await db.task_assignments.find_one({"id": assignment_id})
+    return {"assignment": sanitize(asg)}
+
+
+@api.get("/tasks/{task_id}/progress")
+async def task_progress(task_id: str, date: Optional[str] = None, user: dict = Depends(get_current_user)):
+    target_date = date or now_utc().strftime("%Y-%m-%d")
+    task = await db.love_tasks.find_one({"id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    mine = await db.task_assignments.find_one({"user_id": user["id"], "task_id": task_id, "scheduled_for": target_date})
+    partner = None
+    partner_info = None
+    cid = user.get("couple_id")
+    if cid:
+        couple = await db.couples.find_one({"id": cid})
+        if couple:
+            partner_id = couple.get("partner_b_id") if user["id"] == couple.get("partner_a_id") else couple.get("partner_a_id")
+            if partner_id:
+                partner = await db.task_assignments.find_one({"user_id": partner_id, "task_id": task_id, "scheduled_for": target_date})
+                p = await db.users.find_one({"id": partner_id})
+                if p:
+                    partner_info = {"id": p["id"], "name": p["name"], "role": p.get("role"), "energy_role": p.get("energy_role")}
+    return {
+        "task": sanitize(task),
+        "mine": sanitize(mine) if mine else None,
+        "partner": sanitize(partner) if partner else None,
+        "partner_info": partner_info,
+    }
+
+
 @api.get("/tasks/assignments")
 async def my_assignments(status: Optional[str] = None, user: dict = Depends(get_current_user)):
     q = {"user_id": user["id"]}
@@ -1348,13 +1562,13 @@ async def love_analytics(user: dict = Depends(get_current_user)):
     async for a in db.task_assignments.find({"user_id": user["id"], "updated_at": {"$gte": week_start}}):
         active_dates.add(a["updated_at"][:10])
     notes_count = await db.notebook_entries.count_documents({"couple_id": user.get("couple_id") or "__none__"})
-    # Emotional message
+    # Positive-only emotional message
     if tasks_completed >= 5:
         message = f"You've created {tasks_completed} meaningful moments this week ❤️"
     elif tasks_completed >= 1:
-        message = f"A gentle rhythm is forming — {tasks_completed} this week."
+        message = "Great consistency this week — keep going ✨"
     else:
-        message = "This week is a fresh page. Try one task today."
+        message = "You're growing closer every day ❤️"
     return {
         "tasks_completed_week": tasks_completed,
         "tasks_completed_total": all_completed,
@@ -1369,29 +1583,47 @@ async def love_analytics(user: dict = Depends(get_current_user)):
 async def list_notebook(user: dict = Depends(get_current_user)):
     cid = user.get("couple_id")
     if not cid:
-        return {"entries": []}
+        # Lone-mode: allow private-to-self entries
+        items = []
+        async for n in db.notebook_entries.find({"author_id": user["id"]}).sort("created_at", -1):
+            items.append(sanitize(n))
+        return {"entries": items}
     items = []
     async for n in db.notebook_entries.find({"couple_id": cid}).sort("created_at", -1):
-        items.append(sanitize(n))
+        # Respect sync_with_partner: default True for legacy entries
+        if n.get("sync_with_partner", True) or n.get("author_id") == user["id"]:
+            items.append(sanitize(n))
     return {"entries": items}
 
 
 @api.post("/notebook")
 async def add_notebook(body: NotebookIn, user: dict = Depends(get_current_user)):
-    if not user.get("couple_id"):
-        raise HTTPException(status_code=400, detail="Link a partner first")
     doc = {
         "id": str(uuid.uuid4()),
-        "couple_id": user["couple_id"],
+        "couple_id": user.get("couple_id"),
         "author_id": user["id"],
         "author_name": user["name"],
         "title": body.title,
         "body": body.body,
         "mood": body.mood,
+        "sync_with_partner": body.sync_with_partner,
         "created_at": now_utc().isoformat(),
     }
     await db.notebook_entries.insert_one(doc)
     return {"entry": sanitize(doc)}
+
+
+@api.patch("/notebook/{entry_id}")
+async def update_notebook(entry_id: str, body: NotebookUpdateIn, user: dict = Depends(get_current_user)):
+    n = await db.notebook_entries.find_one({"id": entry_id})
+    if not n or n.get("author_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Not yours to edit")
+    update = {k: v for k, v in body.dict().items() if v is not None}
+    if update:
+        update["updated_at"] = now_utc().isoformat()
+        await db.notebook_entries.update_one({"id": entry_id}, {"$set": update})
+    n = await db.notebook_entries.find_one({"id": entry_id})
+    return {"entry": sanitize(n)}
 
 
 @api.delete("/notebook/{entry_id}")
@@ -1408,9 +1640,13 @@ async def delete_notebook(entry_id: str, user: dict = Depends(get_current_user))
 async def list_calendar(user: dict = Depends(get_current_user)):
     cid = user.get("couple_id")
     items = []
-    q = {"couple_id": cid} if cid else {"user_id": user["id"]}
-    async for e in db.calendar_events.find(q).sort("date", 1):
-        items.append(sanitize(e))
+    if cid:
+        async for e in db.calendar_events.find({"couple_id": cid}).sort("date", 1):
+            if e.get("sync_with_partner", True) or e.get("user_id") == user["id"]:
+                items.append(sanitize(e))
+    else:
+        async for e in db.calendar_events.find({"user_id": user["id"]}).sort("date", 1):
+            items.append(sanitize(e))
     return {"events": items}
 
 
@@ -1425,10 +1661,27 @@ async def add_calendar(body: CalendarEventIn, user: dict = Depends(get_current_u
         "category": body.category,
         "note": body.note,
         "remind_days_before": body.remind_days_before,
+        "reminder_at": body.reminder_at,
+        "sync_with_partner": body.sync_with_partner,
         "created_at": now_utc().isoformat(),
     }
     await db.calendar_events.insert_one(doc)
     return {"event": sanitize(doc)}
+
+
+@api.patch("/calendar/{event_id}")
+async def update_calendar(event_id: str, body: CalendarEventUpdateIn, user: dict = Depends(get_current_user)):
+    e = await db.calendar_events.find_one({"id": event_id})
+    if not e:
+        raise HTTPException(status_code=404, detail="Not found")
+    if e.get("user_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Only creator can edit")
+    update = {k: v for k, v in body.dict().items() if v is not None}
+    if update:
+        update["updated_at"] = now_utc().isoformat()
+        await db.calendar_events.update_one({"id": event_id}, {"$set": update})
+    e = await db.calendar_events.find_one({"id": event_id})
+    return {"event": sanitize(e)}
 
 
 @api.delete("/calendar/{event_id}")
@@ -1704,6 +1957,136 @@ async def get_my_order(order_id: str, user: dict = Depends(get_current_user)):
     return {"order": sanitize(o)}
 
 
+# -------- Product payments: Stripe + Razorpay --------
+class OrderCheckoutIn(BaseModel):
+    order_id: Optional[str] = None  # if provided, re-use existing pending order
+    items: Optional[List[OrderItemIn]] = None
+    shipping_address: Optional[dict] = None
+    origin_url: str = ""
+
+
+async def _find_or_create_order(body: OrderCheckoutIn, user: dict, payment_method: str) -> dict:
+    if body.order_id:
+        order = await db.orders.find_one({"id": body.order_id, "user_id": user["id"]})
+        if not order:
+            raise HTTPException(status_code=404, detail="Order not found")
+        return order
+    if not body.items:
+        raise HTTPException(status_code=400, detail="Cart is empty")
+    oc = OrderCreateIn(items=body.items, shipping_address=body.shipping_address or {}, payment_method=payment_method)
+    resp = await create_order(oc, user)
+    return resp["order"]
+
+
+@api.post("/orders/stripe-checkout")
+async def orders_stripe_checkout(body: OrderCheckoutIn, request: Request, user: dict = Depends(get_current_user)):
+    stripe_key = await _get_stripe_key()
+    if not STRIPE_AVAILABLE or not stripe_key:
+        raise HTTPException(status_code=503, detail="Stripe is not configured")
+    order = await _find_or_create_order(body, user, "stripe")
+    total_inr = float(order.get("total", 0))
+    # Convert INR → USD at ~84 INR/USD for Stripe test checkout; min $0.50
+    total_usd = round(total_inr / 84.0, 2)
+    if total_usd < 0.5:
+        total_usd = 0.5
+    host = str(request.base_url).rstrip("/")
+    webhook_url = f"{host}/api/webhook/stripe"
+    sc = StripeCheckout(api_key=stripe_key, webhook_url=webhook_url)
+    origin = (body.origin_url or host).rstrip("/")
+    success_url = f"{origin}/orders?stripe_session_id={{CHECKOUT_SESSION_ID}}&order_id={order['id']}"
+    cancel_url = f"{origin}/cart?canceled=1"
+    metadata = {"user_id": user["id"], "order_id": order["id"], "kind": "kamoraa_order"}
+    req = CheckoutSessionRequest(amount=total_usd, currency="usd", success_url=success_url, cancel_url=cancel_url, metadata=metadata)
+    session: CheckoutSessionResponse = await sc.create_checkout_session(req)
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()), "user_id": user["id"], "provider": "stripe",
+        "session_id": session.session_id, "kamoraa_order_id": order["id"],
+        "amount": total_usd, "currency": "usd",
+        "status": "initiated", "payment_status": "pending", "metadata": metadata,
+        "created_at": now_utc().isoformat(),
+    })
+    return {"session_id": session.session_id, "url": session.url, "order_id": order["id"]}
+
+
+@api.get("/orders/stripe-status/{session_id}")
+async def orders_stripe_status(session_id: str, request: Request, user: dict = Depends(get_current_user)):
+    stripe_key = await _get_stripe_key()
+    if not STRIPE_AVAILABLE or not stripe_key:
+        raise HTTPException(status_code=503, detail="Stripe is not configured")
+    tx = await db.payment_transactions.find_one({"session_id": session_id, "user_id": user["id"]})
+    if not tx:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    host = str(request.base_url).rstrip("/")
+    sc = StripeCheckout(api_key=stripe_key, webhook_url=f"{host}/api/webhook/stripe")
+    try:
+        status: CheckoutStatusResponse = await sc.get_checkout_status(session_id)
+    except Exception as e:
+        logger.warning(f"orders stripe status failed: {e}")
+        return {"status": tx.get("status", "initiated"), "payment_status": tx.get("payment_status", "pending"), "order_id": tx.get("kamoraa_order_id")}
+    already = tx.get("payment_status") == "paid"
+    if status.payment_status == "paid" and not already:
+        oid = tx.get("kamoraa_order_id")
+        if oid:
+            await db.orders.update_one({"id": oid}, {"$set": {"payment_status": "paid", "status": "processing", "updated_at": now_utc().isoformat()}})
+            await _push_notification(user["id"], "Payment received", "We're preparing your order.", kind="order", ref_id=oid)
+        await db.payment_transactions.update_one({"session_id": session_id}, {"$set": {"payment_status": "paid", "status": "complete", "updated_at": now_utc().isoformat()}})
+    elif not already:
+        await db.payment_transactions.update_one({"session_id": session_id}, {"$set": {"status": status.status, "payment_status": status.payment_status, "updated_at": now_utc().isoformat()}})
+    return {"status": status.status, "payment_status": status.payment_status, "order_id": tx.get("kamoraa_order_id")}
+
+
+@api.post("/orders/razorpay/create-order")
+async def orders_razorpay_create(body: OrderCheckoutIn, user: dict = Depends(get_current_user)):
+    order = await _find_or_create_order(body, user, "razorpay")
+    amount_inr = int(float(order.get("total", 0)))
+    amount_paise = amount_inr * 100
+    keys = await _get_razorpay_keys()
+    is_live = RAZORPAY_LIB and keys.get("enabled") and keys.get("key_id") and keys.get("key_secret")
+    if is_live:
+        try:
+            cli = razorpay.Client(auth=(keys["key_id"], keys["key_secret"]))
+            rp_order = cli.order.create({"amount": amount_paise, "currency": "INR", "payment_capture": 1, "notes": {"user_id": user["id"], "order_id": order["id"]}})
+            razorpay_order_id = rp_order["id"]
+            mode = "live"
+        except Exception as e:
+            logger.warning(f"razorpay order create failed: {e}")
+            raise HTTPException(status_code=502, detail=f"Razorpay error: {str(e)[:160]}")
+    else:
+        razorpay_order_id = f"order_mock_{uuid.uuid4().hex[:12]}"
+        mode = "mock"
+    await db.payment_transactions.insert_one({
+        "id": str(uuid.uuid4()), "user_id": user["id"], "provider": "razorpay",
+        "order_id": razorpay_order_id, "kamoraa_order_id": order["id"],
+        "amount": amount_inr, "currency": "INR",
+        "status": "initiated", "payment_status": "pending", "mode": mode,
+        "created_at": now_utc().isoformat(),
+    })
+    return {"order_id": razorpay_order_id, "amount": amount_paise, "currency": "INR", "key_id": keys.get("key_id", ""), "mode": mode, "kamoraa_order_id": order["id"]}
+
+
+@api.post("/orders/razorpay/verify")
+async def orders_razorpay_verify(body: RazorpayVerifyIn, user: dict = Depends(get_current_user)):
+    tx = await db.payment_transactions.find_one({"order_id": body.order_id, "user_id": user["id"]})
+    if not tx:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if tx.get("payment_status") == "paid":
+        return {"ok": True, "already": True, "kamoraa_order_id": tx.get("kamoraa_order_id")}
+    keys = await _get_razorpay_keys()
+    is_live = RAZORPAY_LIB and keys.get("enabled") and keys.get("key_id") and keys.get("key_secret") and tx.get("mode") == "live"
+    if is_live:
+        if not body.signature:
+            raise HTTPException(status_code=400, detail="Signature required")
+        expected = hmac.new(keys["key_secret"].encode(), f"{body.order_id}|{body.payment_id}".encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, body.signature):
+            raise HTTPException(status_code=400, detail="Signature verification failed")
+    oid = tx.get("kamoraa_order_id")
+    if oid:
+        await db.orders.update_one({"id": oid}, {"$set": {"payment_status": "paid", "status": "processing", "updated_at": now_utc().isoformat()}})
+        await _push_notification(user["id"], "Payment received", "We're preparing your order.", kind="order", ref_id=oid)
+    await db.payment_transactions.update_one({"order_id": body.order_id}, {"$set": {"payment_status": "paid", "status": "complete", "payment_id": body.payment_id, "updated_at": now_utc().isoformat()}})
+    return {"ok": True, "mode": tx.get("mode", "mock"), "kamoraa_order_id": oid}
+
+
 # -------- Themes --------
 THEME_DEFS = [
     {"key": "light_premium", "name": "Light Premium", "description": "Warm cream with burgundy + gold (default)"},
@@ -1818,6 +2201,28 @@ async def admin_set_razorpay(body: RazorpaySettingsIn, user: dict = Depends(requ
     await db.app_settings.update_one(
         {"key": "razorpay"},
         {"$set": {"key": "razorpay", "key_id": body.key_id.strip(), "key_secret": body.key_secret.strip(), "enabled": body.enabled, "updated_at": now_utc().isoformat()}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+
+@api.get("/admin/settings/stripe")
+async def admin_get_stripe(user: dict = Depends(require_admin)):
+    doc = await db.app_settings.find_one({"key": "stripe"}) or {}
+    k = doc.get("api_key", "")
+    return {
+        "api_key_preview": (k[:6] + "…" + k[-4:]) if k else "",
+        "enabled": doc.get("enabled", True),
+        "env_fallback_present": bool(STRIPE_API_KEY),
+        "lib_available": STRIPE_AVAILABLE,
+    }
+
+
+@api.put("/admin/settings/stripe")
+async def admin_set_stripe(body: StripeSettingsIn, user: dict = Depends(require_admin)):
+    await db.app_settings.update_one(
+        {"key": "stripe"},
+        {"$set": {"key": "stripe", "api_key": body.api_key.strip(), "enabled": body.enabled, "updated_at": now_utc().isoformat()}},
         upsert=True,
     )
     return {"ok": True}

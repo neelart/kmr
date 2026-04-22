@@ -244,6 +244,114 @@ backend:
           agent: "testing"
           comment: "Admin POST /admin/tasks creates a task with steps (each gets an id). PATCH updates title/fields (verified). DELETE removes it (200)."
 
+  - task: "Iteration 5 — Plans v2 + Stripe/Razorpay subscription checkout with new tiers"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "GET /subscription/plans-v2 returns all 4 tiers (free_love, pro_love, unlimited_love, kamasutra) with pricing.monthly.plan + yearly.plan strings and savings_pct=25 / 27 for pro/unlimited. POST /subscription/stripe/checkout plan=pro_love_yearly returned url+session_id (200). GET /subscription/stripe/status/{session_id} returned 200 with pending payment. Razorpay create-order unlimited_love_monthly + verify with mock payment_id succeeded (mode=mock) and set /auth/me subscription_tier='unlimited_love'. Re-verifying pro_love_monthly switched tier to 'pro_love' as expected."
+
+  - task: "Iteration 5 — Admin Stripe settings (GET/PUT /api/admin/settings/stripe)"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "GET /admin/settings/stripe (admin token) returned all required keys api_key_preview, enabled, env_fallback_present=true, lib_available=true. PUT {api_key:'sk_test_dummy', enabled:true} persisted; subsequent GET returned api_key_preview='sk_tes…ummy'. Reset with {api_key:'', enabled:true} succeeded so env fallback is used again."
+
+  - task: "Iteration 5 — User energy_role (PATCH/GET /api/auth/me)"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "PATCH /auth/me {energy_role:'masculine'} (200) persists and is returned on GET /auth/me. Invalid value 'neither' correctly rejected with 422 literal_error. Allowed values enforced by Pydantic Literal['masculine','feminine']."
+
+  - task: "Iteration 5 — Product payments Stripe + Razorpay (/api/orders/stripe-checkout, /api/orders/razorpay/*)"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "POST /orders/stripe-checkout with items + origin_url returned session_id+url+order_id (200). GET /orders/stripe-status/{session_id} returned 200 (payment_status=pending). POST /orders/razorpay/create-order returned mode='mock' + kamoraa_order_id (no admin RZP keys). POST /orders/razorpay/verify {order_id, payment_id:'pay_mock_123'} succeeded; GET /orders/{kamoraa_order_id} now shows payment_status='paid', status='processing'. /notifications for Partner A contains a kind='order' 'Payment received' entry with ref_id=kamoraa_order_id."
+
+  - task: "Iteration 5 — Task step sync + partner assignment (tasks/today, check-step, tasks/{id}/progress)"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "GET /tasks/today returns {task, assignment, partner_assignment}. Both partners can accept the same task for today. POST /tasks/assignments/{A_asg_id}/check-step {step_id, done:true} adds step only to A's completed_step_ids. GET /tasks/{task_id}/progress shows mine.completed_step_ids containing the step, and partner.completed_step_ids is independent (does NOT pick up A's newly-checked step). Sync separation validated after resetting prior run pollution by sending done:false first."
+
+  - task: "Iteration 5 — Notebook edit + sync_with_partner"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "POST /notebook {sync_with_partner:false} as A is NOT visible to B in GET /notebook; {sync_with_partner:true} IS visible to both. PATCH /notebook/{id} by author edits body; PATCH by non-author correctly returns 403."
+
+  - task: "Iteration 5 — Calendar edit + reminder_at + sync_with_partner"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "POST /calendar with {title, date, reminder_at, sync_with_partner:false} 200. Partner B does NOT see the event in GET /calendar. PATCH /calendar/{id} as author updates title, date and reminder_at — verified the response reflects all three changed fields."
+
+  - task: "Iteration 5 — Daily-feed partner differentiation"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "GET /daily-feed returns {today, partner_today, feed}. With feed length=10, partner_today.id != today.id verified (deterministic per-user daily pick with couple partner guaranteed different)."
+
+  - task: "Iteration 5 — Analytics positive tone"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "GET /analytics/love.message is positive ('Great consistency this week — keep going ✨') and does NOT contain legacy strings 'fresh page' or 'gentle rhythm'. Heart/✨ emoji present for non-zero weeks."
+
 frontend:
   - task: "Iteration 4 UI screens (Today home, Chat, Task detail, Calendar, Notebook, Analytics, Learning, Notifications)"
     implemented: true
@@ -264,16 +372,7 @@ metadata:
   run_ui: false
 
 test_plan:
-  current_focus:
-    - "Love Task system — list / today / accept / upcoming / update (skip,reschedule,complete)"
-    - "Private couple chat — GET/POST /api/chat/messages with partner notification"
-    - "Memory calendar — GET/POST/DELETE /api/calendar"
-    - "Notifications — GET /api/notifications, POST /api/notifications/read-all"
-    - "Admin order status change → user push notification"
-    - "Learning hub — GET /api/learning and admin CRUD /api/admin/learning"
-    - "Love notebook — GET/POST/DELETE /api/notebook"
-    - "Love analytics — GET /api/analytics/love"
-    - "Admin tasks CRUD — /api/admin/tasks"
+  current_focus: []
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -299,6 +398,70 @@ agent_communication:
             order owner's /notifications shows kind='order' entry with new status in title/body.
          7. Notifications: POST /notifications/read-all zeroes unread count.
          DO NOT test media/image upload in chat — feature intentionally out of scope.
+
+    - agent: "main"
+      message: |
+        ITERATION 5 backend validation round.
+        New/changed endpoints to validate thoroughly:
+
+        A. Plans v2 & subscription checkout (new tiers)
+           - GET /api/subscription/plans-v2 → returns tiers [free_love, pro_love, unlimited_love, kamasutra].
+             Each paid tier has pricing.monthly.plan and pricing.yearly.plan strings (e.g., "pro_love_monthly").
+             pricing.savings_pct must be a positive int for pro_love and unlimited_love.
+           - POST /api/subscription/stripe/checkout with plan="pro_love_yearly" returns url+session_id.
+             Then GET /api/subscription/stripe/status/{session_id} works without 500.
+           - POST /api/subscription/razorpay/create-order with plan="unlimited_love_monthly" returns order.
+             POST /api/subscription/razorpay/verify with that order_id + any payment_id succeeds (mock mode).
+             After verify, GET /api/auth/me shows subscription_tier="unlimited_love".
+           - Re-verify pro_love sets tier="pro_love".
+
+        B. Admin Stripe settings (NEW)
+           - GET /api/admin/settings/stripe (as admin) returns { api_key_preview, enabled, env_fallback_present, lib_available }.
+           - PUT /api/admin/settings/stripe { api_key:"sk_test_dummy", enabled:true } persists.
+           - GET again shows api_key_preview with the prefix of the stored key.
+           - Reset with { api_key:"", enabled:true } so env fallback is used again.
+
+        C. User energy_role (NEW)
+           - PATCH /api/auth/me { energy_role:"masculine" } persists; GET /api/auth/me returns energy_role.
+           - Allowed values: "masculine" | "feminine". Invalid value returns 422.
+
+        D. Product payment (Stripe + Razorpay) (NEW)
+           - As Partner A: POST /api/orders/stripe-checkout with items:[{product_id,quantity:1}] and origin_url.
+             Returns { session_id, url, order_id }. Transaction row inserted.
+           - GET /api/orders/stripe-status/{session_id} returns 200 (status may be "open"/"pending" if unpaid).
+           - POST /api/orders/razorpay/create-order with items and shipping_address returns { order_id, amount, kamoraa_order_id, mode }.
+             mode should be "mock" when no admin keys set.
+           - POST /api/orders/razorpay/verify { order_id, payment_id:"pay_mock_123" } succeeds.
+             GET /api/orders/{kamoraa_order_id} now shows payment_status="paid", status="processing".
+             Partner A /notifications contains kind="order" payment-received entry.
+
+        E. Task step sync + partner assignment (CHANGED)
+           - GET /api/tasks/today as Partner A now returns { task, assignment, partner_assignment }.
+           - POST /api/tasks/accept on today's task as A and as B so both have assignments.
+           - POST /api/tasks/assignments/{A_asg_id}/check-step { step_id:<first_step_id>, done:true } toggles on.
+           - GET /api/tasks/{task_id}/progress shows mine.completed_step_ids includes step_id, partner.completed_step_ids does not.
+           - PATCH /api/tasks/assignments/{A_asg_id} with action:"complete" + completed_step_ids:[all] still works.
+
+        F. Notebook edit + sync (CHANGED)
+           - POST /api/notebook { body:"note1", sync_with_partner:true } → visible to both partners.
+           - POST /api/notebook { body:"note2", sync_with_partner:false } as A → NOT visible to B.
+           - PATCH /api/notebook/{id} { body:"edited", sync_with_partner:false } as author works (author_id constraint).
+
+        G. Calendar edit + reminder + sync (CHANGED)
+           - POST /api/calendar { title, date:"2025-12-25", reminder_at:"2025-12-25T09:00:00Z", sync_with_partner:false } OK.
+           - PATCH /api/calendar/{id} updates title/date/reminder_at.
+           - Sharing: sync_with_partner=false means partner B does NOT see the event.
+
+        H. Daily-feed partner differentiation (CHANGED)
+           - GET /api/daily-feed as Partner A returns { today, partner_today, feed }.
+           - partner_today.id !== today.id when there are >=2 feed items.
+
+        I. Analytics positive tone (CHANGED)
+           - GET /api/analytics/love `message` is positive (does NOT contain the old strings
+             "fresh page" or "gentle rhythm"). It should contain a heart/✨ emoji for non-zero weeks.
+
+        Do not break any previously validated Iteration 4 endpoints. Update test_result.md
+        in place with pass/fail per task.
     - agent: "testing"
       message: |
         Iteration 4 backend validation COMPLETE — all 9 tasks PASS (37/37 checks).
@@ -313,6 +476,60 @@ agent_communication:
             notebook_entries, and string message.
          5. Learning: user GET returns enabled (4 seeded). Admin create→visible; PATCH is_active=false
             hides it from user GET; DELETE removes. Note: backend model field is is_active
+    - agent: "testing"
+      message: |
+        ITERATION 5 backend validation COMPLETE — 39/39 checks PASS across all scenarios A–I.
+        Test script: /app/backend_test_iter5.py. Run against EXPO_PUBLIC_BACKEND_URL.
+
+        A. Subscription plans + checkout (8/8)
+          - GET /api/subscription/plans-v2: all 4 tiers (free_love, pro_love, unlimited_love,
+            kamasutra). pricing.monthly.plan + pricing.yearly.plan correct; savings_pct pro=25,
+            unlimited=27.
+          - POST /api/subscription/stripe/checkout plan=pro_love_yearly → url+session_id (200).
+          - GET /api/subscription/stripe/status/{session_id} → 200 (handled unknown session gracefully).
+          - Razorpay create-order unlimited_love_monthly + verify (mock payment_id) → tier switches
+            to "unlimited_love". Re-verify pro_love_monthly → tier switches to "pro_love".
+
+        B. Admin Stripe settings (4/4)
+          - GET /api/admin/settings/stripe returns api_key_preview, enabled, env_fallback_present,
+            lib_available. PUT sk_test_dummy persists; GET shows preview "sk_tes…ummy". Reset works.
+
+        C. User energy_role (3/3)
+          - PATCH /api/auth/me {energy_role:"masculine"} persists and GET returns it. Invalid
+            value "neither" correctly rejected with 422.
+
+        D. Product payments (8/8)
+          - POST /api/orders/stripe-checkout returns session_id+url+order_id. Status endpoint 200.
+          - POST /api/orders/razorpay/create-order returns mode="mock" + kamoraa_order_id.
+          - POST /api/orders/razorpay/verify {order_id, payment_id:"pay_mock_123"} succeeds.
+          - GET /api/orders/{kamoraa_order_id} becomes payment_status="paid", status="processing".
+          - /notifications contains kind="order" payment-received entry for Partner A.
+
+        E. Task step sync + partner assignment (4/4)
+          - GET /api/tasks/today returns {task, assignment, partner_assignment}.
+          - Both partners can accept same task. POST check-step on A only updates A's
+            completed_step_ids. GET /api/tasks/{id}/progress shows mine with step, partner
+            independent (separation validated after clearing prior run state).
+
+        F. Notebook sync + edit (6/6)
+          - sync_with_partner=false as A → B does NOT see it; sync_with_partner=true → B does.
+          - PATCH /notebook/{id} by author edits body. Non-author → 403.
+
+        G. Calendar sync + edit (3/3)
+          - POST with reminder_at + sync_with_partner=false → B does not see.
+          - PATCH updates title, date AND reminder_at as author.
+
+        H. Daily-feed partner differentiation (2/2)
+          - GET /api/daily-feed returns today, partner_today, feed. With feed_len=10,
+            partner_today.id != today.id confirmed.
+
+        I. Analytics tone (1/1)
+          - /analytics/love.message = "Great consistency this week — keep going ✨" (positive,
+            contains ✨, no legacy "fresh page"/"gentle rhythm" strings).
+
+        No critical bugs found. Iteration 4 endpoints remain working (reused auth, notifications,
+        /tasks/today, /calendar, /notebook during Iteration 5 tests).
+
             (not is_enabled) and youtube_url (not youtube_playlist_id) — behavior is correct.
          6. Notebook: POST/GET/DELETE work for authoring couple member.
          7. Notifications: GET returns {notifications, unread}; /read-all zeroes unread.

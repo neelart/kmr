@@ -5,6 +5,7 @@ import { useRouter, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../src/auth";
 import { Heading, Body, Label, Button, Card } from "../../src/ui";
+import { ScanFAB } from "../../src/scan-fab";
 import api, { formatApiError } from "../../src/api";
 
 const STORY_IMAGES: Record<string, string> = {
@@ -42,7 +43,12 @@ export default function Home() {
       setUpcoming(upc.data.upcoming || []);
       setAnalytics(an.data);
       setPartner(couple.data.partner);
-      setFeed(feedRes.data.feed || []);
+      const mergedFeed = [
+        ...(feedRes.data.today ? [{ ...feedRes.data.today, _who: "you" }] : []),
+        ...(feedRes.data.partner_today && feedRes.data.partner_today?.id !== feedRes.data.today?.id ? [{ ...feedRes.data.partner_today, _who: "partner" }] : []),
+        ...(feedRes.data.feed || []).filter((f: any) => f.id !== feedRes.data.today?.id && f.id !== feedRes.data.partner_today?.id).map((f: any) => ({ ...f, _who: null })),
+      ];
+      setFeed(mergedFeed);
       setUnread(notif.data.unread || 0);
     } catch {}
   }, []);
@@ -99,14 +105,34 @@ export default function Home() {
           </View>
         </View>
 
-        {/* Story strip (daily ideas) */}
+        {/* Story strip (daily ideas) — your story + partner's story first, then category picks */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 16, gap: 14 }}>
+          {feed.filter((f: any) => f._who === "you").map((f: any) => (
+            <TouchableOpacity key={`you-${f.id}`} testID="story-you" onPress={() => setStoryItem(f)} style={{ alignItems: "center", width: 72 }}>
+              <View style={{ padding: 2, borderRadius: 36, borderWidth: 2, borderColor: theme.colors.gold }}>
+                <View style={{ padding: 2, borderRadius: 34, backgroundColor: theme.colors.bg }}>
+                  <Image source={{ uri: STORY_IMAGES[f.category] || STORY_IMAGES.romantic }} style={{ width: 60, height: 60, borderRadius: 30 }} />
+                </View>
+              </View>
+              <Body style={{ marginTop: 6, fontSize: 11, fontWeight: "700", color: theme.colors.primary }}>For you</Body>
+            </TouchableOpacity>
+          ))}
+          {feed.filter((f: any) => f._who === "partner").map((f: any) => (
+            <TouchableOpacity key={`partner-${f.id}`} testID="story-partner" onPress={() => setStoryItem(f)} style={{ alignItems: "center", width: 72 }}>
+              <View style={{ padding: 2, borderRadius: 36, borderWidth: 2, borderColor: theme.colors.primary }}>
+                <View style={{ padding: 2, borderRadius: 34, backgroundColor: theme.colors.bg }}>
+                  <Image source={{ uri: STORY_IMAGES[f.category] || STORY_IMAGES.playful }} style={{ width: 60, height: 60, borderRadius: 30 }} />
+                </View>
+              </View>
+              <Body style={{ marginTop: 6, fontSize: 11, fontWeight: "600" }}>{partner?.name?.split(" ")[0] || "Partner"}</Body>
+            </TouchableOpacity>
+          ))}
           {storyCats.map((cat) => {
-            const items = feed.filter((f: any) => f.category === cat);
+            const items = feed.filter((f: any) => f.category === cat && f._who === null);
             if (!items.length) return null;
             return (
               <TouchableOpacity key={cat} testID={`story-${cat}`} onPress={() => setStoryItem(items[0])} style={{ alignItems: "center", width: 72 }}>
-                <View style={{ padding: 2, borderRadius: 36, borderWidth: 2, borderColor: theme.colors.gold }}>
+                <View style={{ padding: 2, borderRadius: 36, borderWidth: 1, borderColor: theme.colors.border }}>
                   <View style={{ padding: 2, borderRadius: 34, backgroundColor: theme.colors.bg }}>
                     <Image source={{ uri: STORY_IMAGES[cat] }} style={{ width: 60, height: 60, borderRadius: 30 }} />
                   </View>
@@ -219,6 +245,7 @@ export default function Home() {
           ) : null}
         </View>
       </Modal>
+      <ScanFAB bottom={92} />
     </SafeAreaView>
   );
 }

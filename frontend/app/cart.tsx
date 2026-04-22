@@ -1,15 +1,21 @@
 import React, { useState } from "react";
-import { View, ScrollView, TouchableOpacity, Image, TextInput } from "react-native";
+import { View, ScrollView, TouchableOpacity, Image, TextInput, Platform, ActivityIndicator } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
+import * as Localization from "expo-localization";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../src/auth";
 import { useCart } from "../src/cart";
 import { Heading, Body, Label, Button, Card, Divider } from "../src/ui";
 import api, { formatApiError } from "../src/api";
 
+const BACKEND = process.env.EXPO_PUBLIC_BACKEND_URL || "";
+
+type PayMethod = "stripe" | "razorpay" | "cod";
+
 export default function Cart() {
-  const { theme } = useAuth();
+  const { theme, refreshUser } = useAuth();
   const { items, update, remove, total, clear } = useCart();
   const router = useRouter();
   const [addr, setAddr] = useState({ name: "", phone: "", line1: "", city: "", pincode: "" });
@@ -17,33 +23,91 @@ export default function Cart() {
   const [err, setErr] = useState("");
   const [placed, setPlaced] = useState<any | null>(null);
 
+  const regionCode = (Localization.getLocales?.()[0]?.regionCode || "").toUpperCase();
+  const isIndia = regionCode === "IN";
+  const [method, setMethod] = useState<PayMethod>(isIndia ? "razorpay" : "stripe");
+
+  const basePayload = () => ({
+    items: items.map((i) => ({ product_id: i.product_id, quantity: i.quantity, custom_message: i.custom_message })),
+    shipping_address: addr,
+  });
+
+  const addressInvalid = !addr.name.trim() || !addr.phone.trim() || !addr.line1.trim() || !addr.city.trim() || !addr.pincode.trim();
+
+  const placeCod = async () => {
+    const { data } = await api.post("/orders", { ...basePayload(), payment_method: "cod" });
+    setPlaced(data.order);
+    clear();
+  };
+
+  const placeStripe = async () => {
+    const origin = Platform.OS === "web" ? window.location.origin : (BACKEND || "https://kamoraa.app");
+    const { data } = await api.post("/orders/stripe-checkout", { ...basePayload(), origin_url: origin });
+    if (Platform.OS === "web") {
+      clear();
+      window.location.href = data.url;
+    } else {
+      const r = await WebBrowser.openAuthSessionAsync(data.url, `${origin}/orders`);
+      if (r.type === "success" || r.type === "dismiss") {
+        // Poll status
+        for (let i = 0; i < 10; i++) {
+          try {
+            const st = await api.get(`/orders/stripe-status/${data.session_id}`);
+            if (st.data.payment_status === "paid") {
+              clear();
+              const ord = await api.get(`/orders/${data.order_id}`);
+              setPlaced(ord.data.order);
+              await refreshUser();
+              return;
+            }
+          } catch {}
+          await new Promise((r2) => setTimeout(r2, 1800));
+        }
+        setErr("Still processing. Check your orders in a moment.");
+      }
+    }
+  };
+
+  const placeRazorpay = async () => {
+    const { data } = await api.post("/orders/razorpay/create-order", basePayload());
+    if (data.mode === "mock") {
+      // Simulate verify in mock mode so flows work end-to-end
+      const payment_id = `pay_mock_${Math.random().toString(36).slice(2, 12)}`;
+      await api.post("/orders/razorpay/verify", { order_id: data.order_id, payment_id });
+      const ord = await api.get(`/orders/${data.kamoraa_order_id}`);
+      clear();
+      setPlaced(ord.data.order);
+      await refreshUser();
+      return;
+    }
+    setErr("Razorpay native checkout coming soon. Please choose COD or Card for now.");
+  };
+
   const checkout = async () => {
     if (!items.length) return;
+    if (addressInvalid) { setErr("Please fill all shipping fields."); return; }
     setPlacing(true); setErr("");
     try {
-      const { data } = await api.post("/orders", {
-        items: items.map((i) => ({ product_id: i.product_id, quantity: i.quantity, custom_message: i.custom_message })),
-        shipping_address: addr,
-        payment_method: "cod",
-      });
-      setPlaced(data.order);
-      clear();
+      if (method === "cod") await placeCod();
+      else if (method === "stripe") await placeStripe();
+      else await placeRazorpay();
     } catch (e) { setErr(formatApiError(e)); }
     finally { setPlacing(false); }
   };
 
   if (placed) {
+    const paid = placed.payment_status === "paid";
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={["top"]}>
         <ScrollView contentContainerStyle={{ padding: 24 }}>
           <View style={{ alignItems: "center", marginTop: 40 }}>
             <View style={{ width: 80, height: 80, borderRadius: 40, backgroundColor: theme.colors.success, alignItems: "center", justifyContent: "center" }}>
-              <Ionicons name="checkmark" size={40} color="#FFF" />
+              <Ionicons name={paid ? "shield-checkmark" : "checkmark"} size={40} color="#FFF" />
             </View>
-            <Heading size="xl" style={{ marginTop: 20 }}>Order placed</Heading>
+            <Heading size="xl" style={{ marginTop: 20 }}>{paid ? "Payment received" : "Order placed"}</Heading>
             <Body muted style={{ marginTop: 6 }}>#{placed.id.slice(0, 8).toUpperCase()}</Body>
             <Body muted style={{ marginTop: 14, textAlign: "center", paddingHorizontal: 20 }}>
-              Your order is processing. We'll update the status as it ships and arrives.
+              {paid ? "We're preparing your order. You'll be notified on each status change." : "Your order is processing. Pay on delivery when it arrives."}
             </Body>
             <View style={{ height: 24 }} />
             <Button title="Track order" onPress={() => router.replace("/orders")} testID="cart-track" />
@@ -57,6 +121,12 @@ export default function Cart() {
   }
 
   const inputStyle = { backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 10, padding: 12, color: theme.colors.text, marginBottom: 10, fontSize: 14 };
+
+  const methods: { key: PayMethod; label: string; icon: any; hint: string }[] = [
+    { key: "stripe", label: "Card (Stripe)", icon: "card", hint: "International · Visa / Mastercard / Amex" },
+    { key: "razorpay", label: "UPI / Card (Razorpay)", icon: "wallet", hint: "India · UPI, cards, netbanking" },
+    { key: "cod", label: "Cash on Delivery", icon: "cash", hint: "Pay when the parcel arrives" },
+  ];
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={["top"]}>
@@ -120,6 +190,31 @@ export default function Cart() {
               </View>
             </Card>
 
+            <Card style={{ marginTop: 14 }}>
+              <Label>Payment method</Label>
+              <View style={{ height: 10 }} />
+              {methods.map((m) => {
+                const active = method === m.key;
+                return (
+                  <TouchableOpacity
+                    key={m.key}
+                    testID={`pay-method-${m.key}`}
+                    onPress={() => setMethod(m.key)}
+                    style={{ flexDirection: "row", alignItems: "center", padding: 12, borderRadius: 12, borderWidth: 1.5, borderColor: active ? theme.colors.primary : theme.colors.border, backgroundColor: active ? theme.colors.goldSubtle : "transparent", marginBottom: 8 }}
+                  >
+                    <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: active ? theme.colors.primary : theme.colors.surfaceElevated, alignItems: "center", justifyContent: "center" }}>
+                      <Ionicons name={m.icon} size={18} color={active ? theme.colors.gold : theme.colors.primary} />
+                    </View>
+                    <View style={{ flex: 1, marginLeft: 12 }}>
+                      <Body style={{ fontWeight: "700" }}>{m.label}</Body>
+                      <Body muted style={{ fontSize: 11 }}>{m.hint}</Body>
+                    </View>
+                    <Ionicons name={active ? "radio-button-on" : "radio-button-off"} size={20} color={active ? theme.colors.primary : theme.colors.textMuted} />
+                  </TouchableOpacity>
+                );
+              })}
+            </Card>
+
             <Card style={{ marginTop: 14, backgroundColor: theme.colors.surfaceElevated }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <Body muted>Subtotal</Body>
@@ -138,8 +233,14 @@ export default function Cart() {
 
             {err ? <Body style={{ color: theme.colors.error, marginTop: 10 }} testID="cart-error">{err}</Body> : null}
             <View style={{ height: 14 }} />
-            <Button title={placing ? "Placing…" : "Place order · Cash on delivery"} onPress={checkout} loading={placing} testID="cart-checkout" />
-            <Body muted style={{ fontSize: 11, marginTop: 10, textAlign: "center" }}>Prepaid checkout (Stripe/Razorpay) launches in V02.</Body>
+            <Button
+              title={placing ? "Processing…" : method === "cod" ? "Place order · Cash on delivery" : method === "stripe" ? "Pay with Stripe" : "Pay with Razorpay"}
+              onPress={checkout}
+              loading={placing}
+              testID="cart-checkout"
+            />
+            {placing ? <View style={{ flexDirection: "row", justifyContent: "center", marginTop: 8 }}><ActivityIndicator color={theme.colors.primary} /></View> : null}
+            <Body muted style={{ fontSize: 11, marginTop: 10, textAlign: "center" }}>Secure checkout · Your data is encrypted.</Body>
           </>
         )}
       </ScrollView>

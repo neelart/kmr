@@ -12,6 +12,7 @@ export default function ProfileTab() {
   const router = useRouter();
   const [partner, setPartner] = useState<any>(null);
   const [prefs, setPrefs] = useState({ fav_food: "", fav_color: "", comfort_zones: "", important_dates: "" });
+  const [energy, setEnergy] = useState<"masculine" | "feminine" | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -28,6 +29,7 @@ export default function ProfileTab() {
         important_dates: (user.preferences.important_dates || []).map((d: any) => typeof d === "string" ? d : `${d.label}: ${d.date}`).join(", "),
       });
     }
+    if (user?.energy_role) setEnergy(user.energy_role);
   }, [user]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -52,7 +54,18 @@ export default function ProfileTab() {
     } finally { setSaving(false); }
   };
 
+  const selectEnergy = async (role: "masculine" | "feminine") => {
+    setEnergy(role);
+    try { await api.patch("/auth/me", { energy_role: role }); await refreshUser(); } catch {}
+  };
+
   const inputStyle = { backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 12, padding: 12, color: theme.colors.text, marginBottom: 10, fontSize: 14 };
+
+  const subscriptionDisplay = ((t: string) => ({
+    free: "Free Love", free_love: "Free Love",
+    pro_love: "Pro Love", monthly: "Unlimited Love", yearly: "Unlimited Love",
+    unlimited_love: "Unlimited Love", premium: "Unlimited Love",
+  } as any)[t] || "Free Love")(user?.subscription_tier || "free");
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={["top"]}>
@@ -82,14 +95,38 @@ export default function ProfileTab() {
           )}
         </Card>
 
+        {/* Energy Role */}
+        <Card style={{ marginTop: 14 }}>
+          <Label>Your energy</Label>
+          <Body muted style={{ marginTop: 4, marginBottom: 10, fontSize: 13 }}>This helps us tailor card instructions to you.</Body>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            {(["masculine", "feminine"] as const).map((k) => {
+              const active = energy === k;
+              return (
+                <TouchableOpacity
+                  key={k}
+                  testID={`energy-${k}`}
+                  onPress={() => selectEnergy(k)}
+                  style={{ flex: 1, padding: 14, borderRadius: 14, borderWidth: 1.5, borderColor: active ? theme.colors.primary : theme.colors.border, backgroundColor: active ? theme.colors.goldSubtle : "transparent" }}
+                >
+                  <Ionicons name={k === "masculine" ? "flash" : "flower"} size={22} color={active ? theme.colors.primary : theme.colors.textMuted} />
+                  <Body style={{ fontWeight: "700", marginTop: 8, color: active ? theme.colors.primary : theme.colors.text }}>I feel {k}</Body>
+                  <Body muted style={{ fontSize: 11, marginTop: 2 }}>{k === "masculine" ? "Direct · initiating" : "Soft · receiving"}</Body>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          {energy ? <Body muted style={{ fontSize: 11, marginTop: 10 }}>Card instructions show the role your energy represents.</Body> : null}
+        </Card>
+
         <Card style={{ marginTop: 14 }}>
           <Label>Subscription</Label>
-          <Heading size="md" style={{ marginTop: 8, textTransform: "capitalize" }}>{user?.subscription_tier}</Heading>
+          <Heading size="md" style={{ marginTop: 8 }}>{subscriptionDisplay}</Heading>
           <Body muted style={{ marginTop: 4 }}>
-            {user?.subscription_tier === "free" ? "Limited to 5 cards/day" : "Unlimited access"}
+            {user?.subscription_tier === "free" || !user?.subscription_tier ? "Scan physical cards · 3 Truth & Dare/day" : "Unlimited shuffle and decks"}
           </Body>
           <View style={{ height: 10 }} />
-          <Button title={user?.subscription_tier === "free" ? "Upgrade" : "Manage plans"} onPress={() => router.push("/subscription")} testID="profile-subscribe" />
+          <Button title={!user?.subscription_tier || user?.subscription_tier === "free" ? "Upgrade" : "Manage plans"} onPress={() => router.push("/subscription")} testID="profile-subscribe" />
         </Card>
 
         <Card style={{ marginTop: 14 }}>
@@ -144,7 +181,7 @@ export default function ProfileTab() {
           <Body style={{ marginLeft: 12, color: theme.colors.error }}>Sign out</Body>
         </TouchableOpacity>
 
-        <Body muted style={{ fontSize: 11, marginTop: 24, textAlign: "center" }}>Kamoraa · V01 · Artora Agency Pvt. Ltd.</Body>
+        <Body muted style={{ fontSize: 11, marginTop: 24, textAlign: "center" }}>Kamoraa · Artora Agency Pvt. Ltd.</Body>
       </ScrollView>
     </SafeAreaView>
   );
