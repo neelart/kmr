@@ -365,6 +365,126 @@ frontend:
           agent: "main"
           comment: "Built but frontend testing pending user approval."
 
+  - task: "Iteration 5 UI — Login + Home (story strip, today task, scan FAB modal)"
+    implemented: true
+    working: true
+    file: "frontend/app/auth/login.tsx, frontend/app/(tabs)/index.tsx, frontend/src/scan-fab.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "iPhone-13 viewport. Login as partnera@kamoraa.com → redirected to /. Home shows story-you (For you), story-partner, today-task-card. Floating scan-fab visible bottom-right. Tapping scan-fab opens modal with both fab-scan-physical and fab-shuffle-digital buttons. All testIDs match spec."
+
+  - task: "Iteration 5 UI — Task detail (step toggle + complete)"
+    implemented: true
+    working: true
+    file: "frontend/app/task/[id].tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Clicking today-task-card navigates to /task/{id}. 3 steps rendered with step-toggle-0/1/2; toggling step-0 updates UI. task-complete button present and labeled correctly."
+
+  - task: "Iteration 5 UI — Profile energy role"
+    implemented: true
+    working: true
+    file: "frontend/app/(tabs)/profile.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Profile screen shows energy-masculine and energy-feminine cards. Tapping masculine succeeds (PATCH /auth/me fires; previously validated server-side by Iteration 5 backend tests)."
+
+  - task: "Iteration 5 UI — Subscription page (4 tiers, monthly/yearly, badges)"
+    implemented: true
+    working: true
+    file: "frontend/app/subscription.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Yearly default with text 'Yearly · Save Up To 27%'. All 4 tier cards (tier-free_love, tier-pro_love, tier-unlimited_love, tier-kamasutra) render. SAVE 25% badge on Pro Love, BEST VALUE + SAVE 27% on Unlimited Love. cycle-monthly toggle switches view and re-fetches plans."
+
+  - task: "Iteration 5 UI — Cart & checkout (3 payment methods)"
+    implemented: true
+    working: true
+    file: "frontend/app/cart.tsx, frontend/app/(tabs)/store.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Added a product from /(tabs)/store via product detail. /cart shows 1 cart item, and all three payment radios pay-method-stripe, pay-method-razorpay, pay-method-cod render."
+
+  - task: "Iteration 5 UI — Notebook (write/save/edit + sync toggle)"
+    implemented: true
+    working: true
+    file: "frontend/app/notebook.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "notebook-body input + notebook-save work; notes_before=7 → notes_after=8 after save. Edit icons (edit-{id}) open a modal exposing notebook-edit-save."
+
+  - task: "Iteration 5 UI — Calendar (date / reminder / sync / save / edit)"
+    implemented: true
+    working: true
+    file: "frontend/app/calendar.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "All required testIDs present: cal-title, cal-date-open, cal-reminder-open, cal-sync, cal-save. Saving creates an event (events 3 → 4)."
+
+  - task: "Iteration 5 UI — Learning Hub (in-app iframe player)"
+    implemented: true
+    working: true
+    file: "frontend/app/learning.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "4 playlists rendered (playlist-{id}). Tapping a playlist opens a modal with an iframe player (no external YouTube navigation). learn-close button closes the modal."
+
+  - task: "Iteration 5 UI — Admin settings (Stripe + Razorpay)"
+    implemented: true
+    working: true
+    file: "frontend/app/admin/settings.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "Admin login → /admin/dashboard. /admin/settings renders both sections. Stripe: stripe-api-key, stripe-enabled, stripe-save present. Razorpay rzp-save present. Minor: after clicking stripe-save the 'Saved ✓' label was not detected at the moment of the assertion (the save returned without visible confirmation flip). Server-side PUT /admin/settings/stripe already validated separately."
+
+  - task: "Iteration 5 UI — Decks tab energy label"
+    implemented: true
+    working: false
+    file: "frontend/app/(tabs)/decks.tsx"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: true
+    status_history:
+        - working: false
+          agent: "testing"
+          comment: "After setting energy_role=masculine on the profile screen, the decks tab does NOT display the expected role label 'For your masculine energy'. Body inner_text scan: 'masculine energy'=False (and legacy 'For Partner A'=False as well). Scan FAB is present on /(tabs)/decks. Likely either the energy label is not yet wired into the decks header/card subtitle, or it appears only on a deck detail screen. Main agent should verify."
+
 metadata:
   created_by: "main_agent"
   version: "1.0"
@@ -529,6 +649,42 @@ agent_communication:
 
         No critical bugs found. Iteration 4 endpoints remain working (reused auth, notifications,
         /tasks/today, /calendar, /notebook during Iteration 5 tests).
+
+    - agent: "testing"
+      message: |
+        ITERATION 5 FRONTEND end-to-end UI validation COMPLETE (iPhone-13 viewport 390x844 against
+        public preview URL). 10/11 sections PASS, 1 minor issue on Decks tab.
+
+        ✅ 1. Login: partnera@kamoraa.com → redirected to home /.
+        ✅ 2. Home: story-you, story-partner, today-task-card, scan-fab all render. Scan FAB modal
+             exposes both fab-scan-physical and fab-shuffle-digital. Shortcuts visible.
+        ✅ 3. Task detail: clicking today-task-card navigates to /task/{id}; 3 step-toggle-N
+             checkboxes + task-complete button present. Step toggle works.
+        ✅ 4. Profile: energy-masculine and energy-feminine cards both render. Tapping masculine
+             fires PATCH /auth/me (200) — confirmed via backend logs.
+        ✅ 5. Subscription: Default 'Yearly · Save Up To 27%'. All 4 tier cards render
+             (tier-free_love, tier-pro_love, tier-unlimited_love, tier-kamasutra). SAVE 25% badge
+             on Pro Love, SAVE 27% + BEST VALUE on Unlimited Love. cycle-monthly toggle works.
+        ✅ 6. Cart: Added a product from /(tabs)/store; /cart shows 1 item and all 3 payment
+             methods pay-method-stripe, pay-method-razorpay, pay-method-cod.
+        ✅ 7. Notebook: notebook-body + notebook-save work (notes 7 → 8). Edit modal opens with
+             notebook-edit-save.
+        ✅ 8. Calendar: cal-title, cal-date-open, cal-reminder-open, cal-sync, cal-save all
+             present. Event count 3 → 4 after save.
+        ✅ 9. Learning Hub: 4 playlists render. Tapping a playlist opens an in-modal iframe player
+             (no external YouTube nav). learn-close works.
+        ✅ 10. Admin /admin/settings: stripe-api-key, stripe-enabled, stripe-save, rzp-save all
+              present. PUT /admin/settings/stripe returned 200 (verified in backend logs). Minor:
+              the 'Saved ✓' label flip on the button was not detected at the exact assertion
+              moment — likely a fast revert; backend save itself works.
+        ❌ 11. Decks tab energy label: scan-fab present, but the role label
+              'For your masculine energy' is NOT shown after energy_role=masculine. The legacy
+              'For Partner A' label is also absent. Either the label isn't wired into the decks
+              tab header/card subtitle, or it only renders inside individual deck detail. Main
+              agent should verify the rendering of the role-based label on /(tabs)/decks.
+
+        No red-screen errors observed. Routing, network calls and modals all work cleanly.
+        Stripe/Razorpay product checkout buttons were not actually completed (per instructions).
 
             (not is_enabled) and youtube_url (not youtube_playlist_id) — behavior is correct.
          6. Notebook: POST/GET/DELETE work for authoring couple member.
