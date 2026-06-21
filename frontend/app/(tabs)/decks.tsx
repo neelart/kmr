@@ -11,10 +11,12 @@ import api from "../../src/api";
 const { width } = Dimensions.get("window");
 
 export default function DecksTab() {
-  const { theme } = useAuth();
+  const { theme, user } = useAuth();
   const router = useRouter();
   const [decks, setDecks] = useState<any[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+
+  const energy = user?.energy_role;
 
   const load = useCallback(async () => {
     try {
@@ -35,7 +37,15 @@ export default function DecksTab() {
       >
         <Label>Kamoraa</Label>
         <Heading size="xl" style={{ marginTop: 6 }}>Decks</Heading>
-        <Body muted style={{ marginTop: 6, marginBottom: 20 }}>Curated experiences to deepen your bond.</Body>
+        <Body muted style={{ marginTop: 6, marginBottom: energy ? 10 : 20 }}>Curated experiences to deepen your bond.</Body>
+        {energy ? (
+          <View testID="decks-energy-badge" style={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", paddingVertical: 6, paddingHorizontal: 12, borderRadius: 9999, backgroundColor: theme.colors.goldSubtle, borderWidth: 1, borderColor: theme.colors.gold, marginBottom: 18 }}>
+            <Ionicons name={energy === "masculine" ? "flash" : "flower"} size={12} color={theme.colors.primary} />
+            <Body style={{ marginLeft: 6, fontSize: 11, color: theme.colors.primary, fontWeight: "700" }}>
+              For your {energy} energy
+            </Body>
+          </View>
+        ) : null}
 
         {decks.map((d) => {
           const w = width - 48;
