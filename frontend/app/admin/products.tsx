@@ -14,7 +14,7 @@ export default function AdminProducts() {
   const [items, setItems] = useState<any[]>([]);
   const [filter, setFilter] = useState("decks");
   const [editing, setEditing] = useState<any | null>(null);
-  const emptyForm = { name: "", category: "decks", description: "", price_inr: "499", image_url: "", is_active: true, stock: "100", is_premium: false, customizable: false, deck_slug: "" };
+  const emptyForm = { name: "", category: "decks", description: "", price_inr: "499", image_url: "", is_active: true, stock: "100", is_premium: false, is_featured: false, customizable: false, deck_slug: "" };
   const [form, setForm] = useState<any>(emptyForm);
   const [err, setErr] = useState("");
 
@@ -87,10 +87,14 @@ export default function AdminProducts() {
           {form.category === "decks" ? (
             <TextInput value={form.deck_slug} onChangeText={(t) => setForm({ ...form, deck_slug: t })} placeholder="Linked deck slug (blooming / romance / passion / kamasutra)" placeholderTextColor={theme.colors.textMuted} style={inputStyle} />
           ) : null}
-          <View style={{ flexDirection: "row", gap: 10, marginTop: 6, marginBottom: 10 }}>
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 6, marginBottom: 10, flexWrap: "wrap" }}>
             <TouchableOpacity onPress={() => setForm({ ...form, is_premium: !form.is_premium })} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1.5, borderColor: theme.colors.border, backgroundColor: form.is_premium ? theme.colors.gold : "transparent" }} />
               <Body style={{ fontSize: 13 }}>Premium</Body>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setForm({ ...form, is_featured: !form.is_featured })} style={{ flexDirection: "row", alignItems: "center", gap: 6 }} testID="product-featured-toggle">
+              <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1.5, borderColor: theme.colors.border, backgroundColor: form.is_featured ? theme.colors.primary : "transparent" }} />
+              <Body style={{ fontSize: 13 }}>Featured (home carousel)</Body>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setForm({ ...form, customizable: !form.customizable })} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1.5, borderColor: theme.colors.border, backgroundColor: form.customizable ? theme.colors.primary : "transparent" }} />
@@ -114,7 +118,7 @@ export default function AdminProducts() {
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <View style={{ flex: 1 }}>
                 <Body style={{ fontWeight: "700" }}>{p.name}</Body>
-                <Body muted style={{ fontSize: 12 }}>₹{p.price_inr} · stock {p.stock} · {p.is_active ? "active" : "inactive"}{p.is_premium ? " · premium" : ""}</Body>
+                <Body muted style={{ fontSize: 12 }}>₹{p.price_inr} · stock {p.stock} · {p.is_active ? "active" : "inactive"}{p.is_premium ? " · premium" : ""}{p.is_featured ? " · ★ featured" : ""}</Body>
               </View>
               <View style={{ flexDirection: "row", gap: 6 }}>
                 <Button title="Edit" variant="outline" onPress={() => openEdit(p)} />

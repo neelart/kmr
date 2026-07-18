@@ -12,7 +12,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Scan Kamoraa cards to view your role."
-      }
+      },
+      "bundleIdentifier": "com.emergent.lovemoments.s6maxc"
     },
     "android": {
       "adaptiveIcon": {
@@ -22,7 +23,8 @@
       "edgeToEdgeEnabled": true,
       "permissions": [
         "CAMERA"
-      ]
+      ],
+      "package": "com.emergent.lovemoments.s6maxc"
     },
     "web": {
       "bundler": "metro",

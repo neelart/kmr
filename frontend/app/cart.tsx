@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { View, ScrollView, TouchableOpacity, Image, TextInput, Platform, ActivityIndicator } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -9,13 +9,14 @@ import { useAuth } from "../src/auth";
 import { useCart } from "../src/cart";
 import { Heading, Body, Label, Button, Card, Divider } from "../src/ui";
 import api, { formatApiError } from "../src/api";
+import { openRazorpay } from "../src/razorpay";
 
 const BACKEND = process.env.EXPO_PUBLIC_BACKEND_URL || "";
 
 type PayMethod = "stripe" | "razorpay" | "cod";
 
 export default function Cart() {
-  const { theme, refreshUser } = useAuth();
+  const { theme, refreshUser, user } = useAuth();
   const { items, update, remove, total, clear } = useCart();
   const router = useRouter();
   const [addr, setAddr] = useState({ name: "", phone: "", line1: "", city: "", pincode: "" });
@@ -27,9 +28,32 @@ export default function Cart() {
   const isIndia = regionCode === "IN";
   const [method, setMethod] = useState<PayMethod>(isIndia ? "razorpay" : "stripe");
 
+  // Coupon state
+  const [couponInput, setCouponInput] = useState("");
+  const [coupon, setCoupon] = useState<any | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [couponErr, setCouponErr] = useState("");
+  const discount = coupon?.discount_inr || 0;
+  const grandTotal = Math.max(0, total - discount);
+
+  const applyCoupon = async () => {
+    setCouponErr(""); setApplying(true);
+    try {
+      const { data } = await api.post("/coupons/validate", { code: couponInput.trim(), subtotal_inr: total });
+      setCoupon(data);
+    } catch (e) { setCoupon(null); setCouponErr(formatApiError(e)); }
+    finally { setApplying(false); }
+  };
+  const clearCoupon = () => { setCoupon(null); setCouponInput(""); setCouponErr(""); };
+
+  // Re-validate coupon whenever cart total changes
+  useEffect(() => { if (coupon && couponInput) { applyCoupon().catch(() => {}); } // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [total]);
+
   const basePayload = () => ({
     items: items.map((i) => ({ product_id: i.product_id, quantity: i.quantity, custom_message: i.custom_message })),
     shipping_address: addr,
+    coupon_code: coupon?.code,
   });
 
   const addressInvalid = !addr.name.trim() || !addr.phone.trim() || !addr.line1.trim() || !addr.city.trim() || !addr.pincode.trim();
@@ -70,8 +94,8 @@ export default function Cart() {
 
   const placeRazorpay = async () => {
     const { data } = await api.post("/orders/razorpay/create-order", basePayload());
-    if (data.mode === "mock") {
-      // Simulate verify in mock mode so flows work end-to-end
+    if (data.mode === "mock" || !data.key_id) {
+      // No live keys — simulate verify so flows work end-to-end in dev
       const payment_id = `pay_mock_${Math.random().toString(36).slice(2, 12)}`;
       await api.post("/orders/razorpay/verify", { order_id: data.order_id, payment_id });
       const ord = await api.get(`/orders/${data.kamoraa_order_id}`);
@@ -80,7 +104,26 @@ export default function Cart() {
       await refreshUser();
       return;
     }
-    setErr("Razorpay native checkout coming soon. Please choose COD or Card for now.");
+    // Live: open Razorpay native/web checkout
+    try {
+      const rz = await openRazorpay({
+        key: data.key_id,
+        order_id: data.order_id,
+        amount: data.amount,
+        currency: data.currency || "INR",
+        name: "Kamoraa",
+        description: "Order payment",
+        prefill: { name: addr.name || user?.name, contact: addr.phone, email: user?.email },
+      });
+      await api.post("/orders/razorpay/verify", { order_id: data.order_id, payment_id: rz.razorpay_payment_id, signature: rz.razorpay_signature });
+      const ord = await api.get(`/orders/${data.kamoraa_order_id}`);
+      clear();
+      setPlaced(ord.data.order);
+      await refreshUser();
+    } catch (e: any) {
+      if (String(e?.message || "").toLowerCase() === "cancelled") throw new Error("Payment cancelled");
+      throw e;
+    }
   };
 
   const checkout = async () => {
@@ -215,11 +258,48 @@ export default function Cart() {
               })}
             </Card>
 
+            <Card style={{ marginTop: 14 }}>
+              <Label>Coupon code</Label>
+              <View style={{ height: 8 }} />
+              {coupon ? (
+                <View style={{ flexDirection: "row", alignItems: "center", padding: 12, borderRadius: 10, backgroundColor: theme.colors.goldSubtle, borderWidth: 1, borderColor: theme.colors.gold }}>
+                  <Ionicons name="pricetag" size={18} color={theme.colors.primary} />
+                  <View style={{ marginLeft: 10, flex: 1 }}>
+                    <Body style={{ fontWeight: "700", color: theme.colors.primary }}>{coupon.code} applied</Body>
+                    <Body style={{ fontSize: 12, color: theme.colors.primary }}>You saved ₹{Math.round(coupon.discount_inr)}</Body>
+                  </View>
+                  <TouchableOpacity onPress={clearCoupon} testID="clear-coupon">
+                    <Body style={{ color: theme.colors.error, fontSize: 12 }}>Remove</Body>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  <TextInput
+                    value={couponInput}
+                    onChangeText={setCouponInput}
+                    autoCapitalize="characters"
+                    placeholder="Try LOVE10"
+                    placeholderTextColor={theme.colors.textMuted}
+                    style={[inputStyle, { flex: 1, marginBottom: 0 }]}
+                    testID="coupon-input"
+                  />
+                  <Button title={applying ? "..." : "Apply"} onPress={applyCoupon} variant="outline" disabled={!couponInput.trim()} testID="coupon-apply" />
+                </View>
+              )}
+              {couponErr ? <Body style={{ color: theme.colors.error, fontSize: 12, marginTop: 6 }}>{couponErr}</Body> : null}
+            </Card>
+
             <Card style={{ marginTop: 14, backgroundColor: theme.colors.surfaceElevated }}>
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <Body muted>Subtotal</Body>
                 <Body style={{ fontWeight: "700" }}>₹{total}</Body>
               </View>
+              {discount > 0 ? (
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+                  <Body muted>Discount ({coupon?.code})</Body>
+                  <Body style={{ fontWeight: "700", color: theme.colors.success }}>−₹{Math.round(discount)}</Body>
+                </View>
+              ) : null}
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
                 <Body muted>Shipping</Body>
                 <Body style={{ fontWeight: "700" }}>Free</Body>
@@ -227,7 +307,7 @@ export default function Cart() {
               <Divider />
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <Heading size="md">Total</Heading>
-                <Heading size="md" style={{ color: theme.colors.primary }}>₹{total}</Heading>
+                <Heading size="md" style={{ color: theme.colors.primary }}>₹{grandTotal}</Heading>
               </View>
             </Card>
 

@@ -12,13 +12,16 @@ const NAV = [
   { path: "/admin/cards", label: "Cards", icon: "card" },
   { path: "/admin/tasks", label: "Love tasks", icon: "heart" },
   { path: "/admin/learning", label: "Learning", icon: "school" },
+  { path: "/admin/articles", label: "Articles", icon: "document-text" },
   { path: "/admin/users", label: "Users", icon: "people" },
   { path: "/admin/couples", label: "Couples", icon: "heart" },
   { path: "/admin/codes", label: "Unlock codes", icon: "key" },
   { path: "/admin/subscriptions", label: "Subscriptions", icon: "pricetags" },
   { path: "/admin/products", label: "Products", icon: "bag" },
+  { path: "/admin/coupons", label: "Coupons", icon: "pricetag" },
   { path: "/admin/orders", label: "Orders", icon: "cube" },
   { path: "/admin/themes", label: "Themes", icon: "color-palette" },
+  { path: "/admin/ai-settings", label: "AI settings", icon: "sparkles" },
   { path: "/admin/settings", label: "Settings", icon: "settings" },
 ];
 

@@ -8,6 +8,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../src/auth";
 import { Heading, Body, Label, Button, Card } from "../src/ui";
 import api, { formatApiError } from "../src/api";
+import { openRazorpay } from "../src/razorpay";
 
 const BACKEND = process.env.EXPO_PUBLIC_BACKEND_URL || "";
 
@@ -87,7 +88,7 @@ export default function Subscription() {
     setErr(""); setSuccess(""); setPurchasing(plan);
     try {
       const { data } = await api.post("/subscription/razorpay/create-order", { plan });
-      if (data.mode === "mock") {
+      if (data.mode === "mock" || !data.key_id) {
         const payment_id = `pay_mock_${Math.random().toString(36).slice(2, 12)}`;
         await api.post("/subscription/razorpay/verify", { order_id: data.order_id, payment_id });
         await refreshUser();
@@ -95,8 +96,23 @@ export default function Subscription() {
         setTimeout(() => setSuccess(""), 2500);
         return;
       }
-      setErr("Razorpay native checkout needs the react-native-razorpay module. Please install it or use Stripe for now.");
-    } catch (e) { setErr(formatApiError(e)); }
+      const rz = await openRazorpay({
+        key: data.key_id,
+        order_id: data.order_id,
+        amount: data.amount,
+        currency: data.currency || "INR",
+        name: "Kamoraa",
+        description: `Kamoraa · ${plan.replaceAll("_", " ")}`,
+        prefill: { name: user?.name, email: user?.email },
+      });
+      await api.post("/subscription/razorpay/verify", { order_id: data.order_id, payment_id: rz.razorpay_payment_id, signature: rz.razorpay_signature });
+      await refreshUser();
+      setSuccess("Subscription activated.");
+      setTimeout(() => setSuccess(""), 2500);
+    } catch (e: any) {
+      if (String(e?.message || "").toLowerCase() === "cancelled") setErr("Payment cancelled");
+      else setErr(formatApiError(e));
+    }
     finally { setPurchasing(null); }
   };
 

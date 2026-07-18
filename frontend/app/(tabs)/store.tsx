@@ -24,11 +24,16 @@ export default function StoreTab() {
   const router = useRouter();
   const [cat, setCat] = useState("decks");
   const [products, setProducts] = useState<any[]>([]);
+  const [featured, setFeatured] = useState<any[]>([]);
 
   const load = useCallback(async () => {
     try {
-      const { data } = await api.get(`/store/products?category=${cat}`);
-      setProducts(data.products || []);
+      const [pr, ft] = await Promise.all([
+        api.get(`/store/products?category=${cat}`),
+        api.get("/store/featured"),
+      ]);
+      setProducts(pr.data.products || []);
+      setFeatured(ft.data.products || []);
     } catch {}
   }, [cat]);
 
@@ -56,6 +61,47 @@ export default function StoreTab() {
         <TouchableOpacity onPress={() => router.push("/orders")} style={{ marginTop: 14, alignSelf: "flex-start" }} testID="store-orders">
           <Body style={{ color: theme.colors.primary, fontSize: 13 }}>My orders →</Body>
         </TouchableOpacity>
+
+        {/* Featured products carousel */}
+        {featured.length > 0 ? (
+          <View style={{ marginTop: 18 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <Label style={{ color: theme.colors.gold }}>★ Featured</Label>
+              <Body muted style={{ fontSize: 11 }}>{featured.length} picks</Body>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 24 }}>
+              {featured.map((p) => (
+                <TouchableOpacity
+                  key={`f-${p.id}`}
+                  testID={`featured-${p.id}`}
+                  onPress={() => router.push(`/product/${p.id}` as any)}
+                  activeOpacity={0.85}
+                  style={{ width: 200, backgroundColor: theme.colors.surface, borderColor: theme.colors.gold, borderWidth: 1, borderRadius: 16, overflow: "hidden" }}
+                >
+                  <View style={{ height: 130, backgroundColor: theme.colors.surfaceElevated }}>
+                    {p.image_url ? <Image source={{ uri: p.image_url }} style={{ width: "100%", height: "100%" }} resizeMode="cover" /> : null}
+                    <View style={{ position: "absolute", top: 8, left: 8, backgroundColor: theme.colors.gold, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 9999 }}>
+                      <Body style={{ fontSize: 10, fontWeight: "700", color: "#1C1618" }}>★ FEATURED</Body>
+                    </View>
+                  </View>
+                  <View style={{ padding: 10 }}>
+                    <Body style={{ fontWeight: "700", fontSize: 13 }} numberOfLines={1}>{p.name}</Body>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6 }}>
+                      <Body style={{ color: theme.colors.primary, fontWeight: "800" }}>₹{p.price_inr}</Body>
+                      <TouchableOpacity
+                        testID={`featured-add-${p.id}`}
+                        onPress={(e) => { e.stopPropagation(); add({ product_id: p.id, name: p.name, price_inr: p.price_inr, image_url: p.image_url, category: p.category }); }}
+                        style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: theme.colors.primary, alignItems: "center", justifyContent: "center" }}
+                      >
+                        <Ionicons name="add" size={14} color="#FFF" />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
 
         {/* Category tabs */}
         <View style={{ flexDirection: "row", marginTop: 20, gap: 8 }}>

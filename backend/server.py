@@ -495,7 +495,7 @@ async def on_startup():
             {"name": "Breathwork Journal", "category": "wellness", "description": "30-day guided breathwork journal for couples.", "price_inr": 749,
              "image_url": "https://images.unsplash.com/photo-1544816565-aa8c1166648f?auto=format&fit=crop&w=800&q=80"},
         ]
-        for s in store_seed:
+        for i, s in enumerate(store_seed):
             doc = {
                 "id": str(uuid.uuid4()),
                 "name": s["name"],
@@ -506,12 +506,89 @@ async def on_startup():
                 "is_active": True,
                 "stock": 100,
                 "is_premium": s.get("is_premium", False),
+                "is_featured": i < 4,  # feature the first 4 seeded products
                 "customizable": s.get("customizable", False),
                 "deck_slug": s.get("deck_slug"),
+                "vendor_id": "kamoraa",
                 "created_at": now_utc().isoformat(),
             }
             await db.products.insert_one(doc)
         logger.info("Seeded store products.")
+
+    # Seed sample articles for Learning Hub
+    if await db.articles.count_documents({}) == 0:
+        article_seed = [
+            {
+                "title": "5 Rituals That Bring Couples Closer",
+                "excerpt": "Micro habits that compound into deep intimacy over time.",
+                "category": "relationship",
+                "cover_image_url": "https://images.unsplash.com/photo-1499933374294-4584851497cc?auto=format&fit=crop&w=800&q=80",
+                "tags": ["intimacy", "rituals", "habits"],
+                "read_minutes": 4,
+                "content": (
+                    "Great relationships aren't built on grand gestures. They're built on small, "
+                    "consistent rituals. Here are five to start this week.\n\n"
+                    "1. **Morning check-in (2 minutes).** Ask: 'What do you need from me today?'\n"
+                    "2. **Screens-off dinner.** Even three times a week creates real presence.\n"
+                    "3. **The 6-second kiss.** Long enough to shift your nervous system.\n"
+                    "4. **Weekly appreciation.** Share one specific thing you loved this week.\n"
+                    "5. **A shared closing.** Read, breathe, or stretch together for 5 minutes."
+                ),
+            },
+            {
+                "title": "How To Have Better Conversations About Intimacy",
+                "excerpt": "Language for the topics that are hardest to bring up.",
+                "category": "intimacy",
+                "cover_image_url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=800&q=80",
+                "tags": ["communication", "intimacy"],
+                "read_minutes": 6,
+                "content": (
+                    "The words we use matter. Try starting with a 'soft startup':\n\n"
+                    "- *'I love it when we…'* opens the door with appreciation.\n"
+                    "- *'I've been curious about…'* is playful without pressure.\n"
+                    "- *'What feels safe for you tonight?'* invites collaboration.\n\n"
+                    "Avoid *'you always'* or *'you never'*. Speak to your experience, "
+                    "not their assumed intent."
+                ),
+            },
+            {
+                "title": "Couple Breathwork: A 10-Minute Guide",
+                "excerpt": "Sync your breathing to sync your bodies.",
+                "category": "wellness",
+                "cover_image_url": "https://images.unsplash.com/photo-1517086822157-2b0358e7684a?auto=format&fit=crop&w=800&q=80",
+                "tags": ["breathwork", "wellness", "calm"],
+                "read_minutes": 5,
+                "content": (
+                    "Sit facing each other, knees touching. Place a hand on your partner's chest.\n\n"
+                    "**Minute 1-2:** Notice their rhythm. Don't change yours.\n"
+                    "**Minute 3-6:** Match inhale for inhale.\n"
+                    "**Minute 7-10:** Extend the exhale to twice the length of the inhale.\n\n"
+                    "End with a slow, silent hug."
+                ),
+            },
+        ]
+        for a in article_seed:
+            doc = {"id": str(uuid.uuid4()), **a, "is_active": True, "created_at": now_utc().isoformat()}
+            await db.articles.insert_one(doc)
+        logger.info("Seeded articles.")
+
+    # Seed a welcome coupon
+    if await db.coupons.count_documents({}) == 0:
+        await db.coupons.insert_one({
+            "id": str(uuid.uuid4()),
+            "code": "LOVE10",
+            "discount_type": "percent",
+            "discount_value": 10.0,
+            "min_order_inr": 500.0,
+            "max_discount_inr": 300.0,
+            "is_active": True,
+            "usage_limit": None,
+            "used_count": 0,
+            "expires_at": None,
+            "note": "Welcome 10% off — up to ₹300",
+            "created_at": now_utc().isoformat(),
+        })
+        logger.info("Seeded welcome coupon LOVE10.")
 
     # Seed demo couple (Partner A + Partner B, pre-linked) with password Admin@1a
     a = await db.users.find_one({"email": DEMO_A_EMAIL})
@@ -1852,8 +1929,10 @@ class ProductIn(BaseModel):
     is_active: bool = True
     stock: int = 100
     is_premium: bool = False
+    is_featured: bool = False
     customizable: bool = False
     deck_slug: Optional[str] = None  # optional: link digital deck
+    vendor_id: str = "kamoraa"  # multi-vendor ready; defaults to house vendor
 
 
 class OrderItemIn(BaseModel):
@@ -1866,6 +1945,7 @@ class OrderCreateIn(BaseModel):
     items: List[OrderItemIn]
     shipping_address: Optional[dict] = None
     payment_method: Literal["stripe", "razorpay", "cod"] = "cod"
+    coupon_code: Optional[str] = None
 
 
 class OrderStatusIn(BaseModel):
@@ -1895,16 +1975,21 @@ async def store_product(product_id: str, user: dict = Depends(get_current_user))
 async def create_order(body: OrderCreateIn, user: dict = Depends(get_current_user)):
     if not body.items:
         raise HTTPException(status_code=400, detail="Cart is empty")
-    # Server-side pricing
-    total = 0.0
+    # Server-side pricing + inventory check
+    subtotal = 0.0
     items_full: List[dict] = []
     for it in body.items:
         p = await db.products.find_one({"id": it.product_id, "is_active": True})
         if not p:
             raise HTTPException(status_code=400, detail=f"Product unavailable: {it.product_id}")
         qty = max(1, min(int(it.quantity), 10))
+        stock = int(p.get("stock", 100))
+        if stock <= 0:
+            raise HTTPException(status_code=400, detail=f"Out of stock: {p['name']}")
+        if qty > stock:
+            qty = stock
         line_total = float(p["price_inr"]) * qty
-        total += line_total
+        subtotal += line_total
         items_full.append({
             "product_id": p["id"],
             "name": p["name"],
@@ -1915,12 +2000,35 @@ async def create_order(body: OrderCreateIn, user: dict = Depends(get_current_use
             "custom_message": (it.custom_message or "")[:240] if p.get("customizable") else "",
             "image_url": p.get("image_url", ""),
             "deck_slug": p.get("deck_slug"),
+            "vendor_id": p.get("vendor_id", "kamoraa"),
         })
+    # Optional coupon
+    discount = 0.0
+    coupon_applied = None
+    if body.coupon_code:
+        try:
+            from routers.coupons import find_and_validate_coupon, _compute_discount
+            coupon = await find_and_validate_coupon(body.coupon_code, subtotal)
+            discount = _compute_discount(coupon, subtotal)
+            coupon_applied = {
+                "code": coupon["code"],
+                "discount_type": coupon["discount_type"],
+                "discount_value": coupon["discount_value"],
+                "discount_inr": discount,
+            }
+            # increment used_count
+            await db.coupons.update_one({"id": coupon["id"]}, {"$inc": {"used_count": 1}})
+        except HTTPException:
+            raise
+    total = round(max(0.0, subtotal - discount), 2)
     oid = str(uuid.uuid4())
     order = {
         "id": oid,
         "user_id": user["id"],
         "items": items_full,
+        "subtotal": round(subtotal, 2),
+        "discount_inr": round(discount, 2),
+        "coupon": coupon_applied,
         "total": total,
         "status": "processing",
         "payment_method": body.payment_method,
@@ -1930,8 +2038,10 @@ async def create_order(body: OrderCreateIn, user: dict = Depends(get_current_use
         "updated_at": now_utc().isoformat(),
     }
     await db.orders.insert_one(order)
-    # Auto-unlock any digital-deck products in this order (decks category)
+    # Decrement stock per product
     for item in items_full:
+        await db.products.update_one({"id": item["product_id"]}, {"$inc": {"stock": -int(item["quantity"])}})
+        # Auto-unlock digital decks
         if item.get("category") == "decks" and item.get("deck_slug"):
             deck = await db.decks.find_one({"slug": item["deck_slug"]})
             if deck:
@@ -2435,6 +2545,14 @@ async def root():
 
 
 app.include_router(api)
+
+# --- Mount modular routers (new feature endpoints live here) ---
+# Imported after ``api`` include so all shared globals in this module are defined first.
+from routers import articles as _articles, coupons as _coupons, ai_settings as _ai_settings, extras as _extras  # noqa: E402
+app.include_router(_articles.router)
+app.include_router(_coupons.router)
+app.include_router(_ai_settings.router)
+app.include_router(_extras.router)
 
 app.add_middleware(
     CORSMiddleware,
