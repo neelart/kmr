@@ -4,7 +4,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../src/auth";
-import { Heading, Body, Label, Button, Card } from "../../src/ui";
+import { Heading, Body, Label, Button, Card, GradientCard, Blob } from "../../src/ui";
 import { ScanFAB } from "../../src/scan-fab";
 import api, { formatApiError } from "../../src/api";
 
@@ -79,6 +79,10 @@ export default function Home() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={["top"]}>
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />}>
+        {/* Decorative floating blobs */}
+        <Blob size={280} color={theme.colors.lavender} top={-60} right={-40} opacity={0.35} />
+        <Blob size={220} color={theme.colors.peach} top={140} left={-60} opacity={0.30} />
+
         {/* Header */}
         <View style={{ paddingHorizontal: 24, paddingTop: 8, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <View style={{ flex: 1 }}>
@@ -145,15 +149,15 @@ export default function Home() {
 
         {/* Today's Love Task (hero, Tinder-style single card) */}
         <View style={{ paddingHorizontal: 24 }}>
-          <Label style={{ color: theme.colors.gold }}>Today's Love Task</Label>
+          <Label style={{ color: theme.colors.primary }}>Today's Love Task</Label>
           {task ? (
-            <TouchableOpacity activeOpacity={0.9} onPress={() => router.push(`/task/${task.id}` as any)} testID="today-task-card" style={{ marginTop: 10, borderRadius: 24, overflow: "hidden", borderWidth: 1, borderColor: theme.colors.primary, backgroundColor: theme.colors.primary, boxShadow: "0 10px 30px rgba(0,0,0,0.18)" }}>
+            <GradientCard testID="today-task-card" onPress={() => router.push(`/task/${task.id}` as any)} style={{ marginTop: 10, padding: 0, overflow: "hidden" }}>
               <Image source={{ uri: categoryCover }} style={{ width: "100%", height: 180 }} resizeMode="cover" />
-              <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 180, backgroundColor: "rgba(91,16,37,0.45)" }} />
+              <View style={{ position: "absolute", top: 0, left: 0, right: 0, height: 180, backgroundColor: "rgba(20,10,25,0.35)" }} />
               <View style={{ padding: 22, paddingTop: 18 }}>
-                <Body style={{ color: theme.colors.goldSubtle, fontSize: 11, letterSpacing: 2, textTransform: "uppercase", fontWeight: "700" }}>{task.category} · ~{task.estimated_minutes} min</Body>
+                <Body style={{ color: "rgba(255,255,255,0.85)", fontSize: 11, letterSpacing: 2, textTransform: "uppercase", fontWeight: "700" }}>{task.category} · ~{task.estimated_minutes} min</Body>
                 <Heading size="lg" style={{ color: "#FFF", marginTop: 10, fontStyle: "italic", lineHeight: 34 }}>{task.title}</Heading>
-                <Body style={{ color: theme.colors.goldSubtle, marginTop: 8, fontSize: 13 }}>{task.description}</Body>
+                <Body style={{ color: "rgba(255,255,255,0.9)", marginTop: 8, fontSize: 13 }}>{task.description}</Body>
                 <View style={{ flexDirection: "row", marginTop: 18, gap: 8 }}>
                   {assignment?.status === "completed" ? (
                     <View style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: theme.colors.success, alignItems: "center" }}>
@@ -161,24 +165,24 @@ export default function Home() {
                     </View>
                   ) : assignment ? (
                     <>
-                      <TouchableOpacity testID="task-skip" onPress={() => update("skip")} style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: "rgba(255,255,255,0.1)", alignItems: "center" }}>
+                      <TouchableOpacity testID="task-skip" onPress={() => update("skip")} style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: "rgba(255,255,255,0.15)", alignItems: "center" }}>
                         <Body style={{ color: "#FFF" }}>Skip</Body>
                       </TouchableOpacity>
-                      <TouchableOpacity testID="task-reschedule" onPress={() => update("reschedule")} style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: "rgba(255,255,255,0.15)", alignItems: "center" }}>
+                      <TouchableOpacity testID="task-reschedule" onPress={() => update("reschedule")} style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: "rgba(255,255,255,0.2)", alignItems: "center" }}>
                         <Body style={{ color: "#FFF" }}>Tomorrow</Body>
                       </TouchableOpacity>
-                      <TouchableOpacity testID="task-open" onPress={() => router.push(`/task/${task.id}` as any)} style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: theme.colors.gold, alignItems: "center" }}>
+                      <TouchableOpacity testID="task-open" onPress={() => router.push(`/task/${task.id}` as any)} style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: "#FFF", alignItems: "center" }}>
                         <Body style={{ color: theme.colors.primary, fontWeight: "700" }}>Open</Body>
                       </TouchableOpacity>
                     </>
                   ) : (
-                    <TouchableOpacity testID="task-accept" onPress={accept} style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: theme.colors.gold, alignItems: "center" }}>
+                    <TouchableOpacity testID="task-accept" onPress={accept} style={{ flex: 1, paddingVertical: 12, borderRadius: 9999, backgroundColor: "#FFF", alignItems: "center" }}>
                       <Body style={{ color: theme.colors.primary, fontWeight: "700" }}>Accept today&apos;s task</Body>
                     </TouchableOpacity>
                   )}
                 </View>
               </View>
-            </TouchableOpacity>
+            </GradientCard>
           ) : (
             <Card style={{ marginTop: 10 }}><Body muted>No tasks available yet.</Body></Card>
           )}

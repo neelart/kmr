@@ -58,9 +58,18 @@ export async function openRazorpay(opts: RazorpayOpts): Promise<RazorpayResult> 
     });
   }
   // Native: react-native-razorpay is a native module — only available in dev/prod builds, not Expo Go.
+  let RazorpayCheckout: any = null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const RazorpayCheckout = require("react-native-razorpay").default;
+    RazorpayCheckout = require("react-native-razorpay").default;
+  } catch {
+    // Module not linked (Expo Go) — surface a helpful error to caller.
+    throw new Error("Razorpay checkout requires a development build (Expo Go does not include the Razorpay native module).");
+  }
+  if (!RazorpayCheckout || typeof RazorpayCheckout.open !== "function") {
+    throw new Error("Razorpay native module not available on this build.");
+  }
+  try {
     return await RazorpayCheckout.open({
       key: opts.key,
       amount: opts.amount,
@@ -69,9 +78,12 @@ export async function openRazorpay(opts: RazorpayOpts): Promise<RazorpayResult> 
       description: opts.description || "Order",
       order_id: opts.order_id,
       prefill: opts.prefill || {},
-      theme: opts.theme || { color: "#7B1E3A" },
+      theme: opts.theme || { color: "#E24B8F" },
     });
   } catch (e: any) {
-    throw new Error("Razorpay native module unavailable. This requires a development build (Expo Go does not support native Razorpay).");
+    if (e && (e.code === 0 || String(e?.description || "").toLowerCase().includes("cancel"))) {
+      throw new Error("cancelled");
+    }
+    throw e;
   }
 }
