@@ -6,4 +6,4 @@ handle and dependency helpers from ``server`` at import time. Because these
 modules are imported at the END of ``server.py`` (after all globals are
 defined), circular imports are safe.
 """
-from . import articles, coupons, ai_settings, extras  # noqa: F401
+from . import articles, coupons, ai_settings, extras, content  # noqa: F401
