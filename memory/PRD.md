@@ -49,3 +49,12 @@ Couples wellness platform: guided card experiences, daily ideas, couple games, s
 1. Couple invite codes (viral loop)
 2. Regional payment auto-routing
 3. **Deck product auto-unlock**: buying a physical deck from the store auto-unlocks the matching digital deck — 2× perceived value per purchase.
+
+## AI Coach (Gemini) — added
+- Model: `gemini-3-flash-preview` (fallback `gemini-2.5-flash` on 503), user's own key in `backend/.env` `GEMINI_API_KEY` (admin can override via `/admin/ai-settings`)
+- `routers/ai_coach.py`: `GET /api/ai/status`, `GET|DELETE /api/ai/messages`, `POST /api/ai/chat/stream` (SSE), `POST /api/ai/generate/date-ideas`, `POST /api/ai/generate/love-task`, `POST /api/ai/love-task/save`
+- Quota: free 5 AI requests/day (`ai_usage` collection, refunded on failure); paid tiers unlimited
+- Collections: `ai_messages` {id,user_id,role,content,created_at}, `ai_usage` {user_id,date,count}; AI tasks saved in `love_tasks` with `couple_id` + `source:"ai"` (private to couple, excluded from daily pick)
+- Frontend: `/coach` (streaming chat, suggestions, clear history), `/ideas` (Date ideas + Love Task generator → Save & start today → `/task/{id}`), Home "Ask Kamoraa" card
+## Backlog
+- Task Kit upsell (P2), Story Mode board games (P3), WebSockets for chat/task sync (P1), server.py modularization (P1)

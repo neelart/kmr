@@ -6,12 +6,12 @@ import AdminShell from "../../src/admin-shell";
 import { Heading, Body, Label, Button, Card } from "../../src/ui";
 import api, { formatApiError } from "../../src/api";
 
-const PROVIDERS = ["emergent", "openai", "anthropic", "gemini"];
+const PROVIDERS = ["gemini", "openai", "anthropic"];
 
 export default function AdminAiSettings() {
   const { theme, user } = useAuth();
   const router = useRouter();
-  const [form, setForm] = useState<any>({ provider: "emergent", model: "gpt-5.2", system_prompt: "", temperature: "0.7", max_tokens: "800", is_enabled: false, api_key: "" });
+  const [form, setForm] = useState<any>({ provider: "gemini", model: "gemini-3-flash-preview", system_prompt: "", temperature: "0.7", max_tokens: "800", is_enabled: true, api_key: "" });
   const [preview, setPreview] = useState<string>("");
   const [err, setErr] = useState("");
   const [saved, setSaved] = useState(false);
@@ -49,7 +49,7 @@ export default function AdminAiSettings() {
   return (
     <AdminShell title="Intelligence" testID="admin-ai-page">
       <Heading size="xl">AI Assistant Settings</Heading>
-      <Body muted style={{ marginTop: 6, marginBottom: 20 }}>Configure the future AI companion. When disabled, no LLM calls are made.</Body>
+      <Body muted style={{ marginTop: 6, marginBottom: 20 }}>Powers "Ask Kamoraa" coach chat, AI date ideas and AI Love Tasks. Free users get 5 AI requests/day; Premium is unlimited.</Body>
       <Card>
         <Label>Provider</Label>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8, marginBottom: 12 }}>
@@ -60,7 +60,7 @@ export default function AdminAiSettings() {
           ))}
         </View>
         <Label>Model</Label>
-        <TextInput value={form.model} onChangeText={(t) => setForm({ ...form, model: t })} placeholder="gpt-5.2 / claude-sonnet-4.5 / gemini-3-flash …" placeholderTextColor={theme.colors.textMuted} style={[inp, { marginTop: 8 }]} testID="ai-model" autoCapitalize="none" />
+        <TextInput value={form.model} onChangeText={(t) => setForm({ ...form, model: t })} placeholder="gemini-3-flash-preview / gemini-3.1-pro-preview …" placeholderTextColor={theme.colors.textMuted} style={[inp, { marginTop: 8 }]} testID="ai-model" autoCapitalize="none" />
 
         <Label>System prompt</Label>
         <TextInput value={form.system_prompt} onChangeText={(t) => setForm({ ...form, system_prompt: t })} multiline placeholder="Personality / instructions for the AI" placeholderTextColor={theme.colors.textMuted} style={[inp, { minHeight: 80, marginTop: 8 }]} />
@@ -76,7 +76,7 @@ export default function AdminAiSettings() {
           </View>
         </View>
 
-        <Label>API key {preview ? `(current: ${preview})` : "(blank = use Emergent LLM key / env fallback)"}</Label>
+        <Label>API key {preview ? `(current: ${preview})` : "(blank = use GEMINI_API_KEY from server env)"}</Label>
         <TextInput value={form.api_key} onChangeText={(t) => setForm({ ...form, api_key: t })} secureTextEntry autoCapitalize="none" placeholder="Paste to update, leave blank to keep" placeholderTextColor={theme.colors.textMuted} style={[inp, { marginTop: 8 }]} testID="ai-key" />
 
         <TouchableOpacity onPress={() => setForm({ ...form, is_enabled: !form.is_enabled })} style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4, marginBottom: 12 }} testID="ai-enabled">

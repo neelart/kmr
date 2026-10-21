@@ -205,6 +205,27 @@ export default function Home() {
           </View>
         ) : null}
 
+        {/* AI Coach */}
+        <View style={{ paddingHorizontal: 24, marginTop: 22 }}>
+          <Label>Ask Kamoraa</Label>
+          <GradientCard testID="home-ai-coach" onPress={() => router.push("/coach")} style={{ marginTop: 10 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: "rgba(255,255,255,0.22)", alignItems: "center", justifyContent: "center" }}>
+                <Ionicons name="sparkles" size={22} color="#FFF" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Body style={{ color: "#FFF", fontWeight: "700", fontSize: 16 }}>Your private love coach</Body>
+                <Body style={{ color: "rgba(255,255,255,0.9)", fontSize: 12, marginTop: 2 }}>Talk through feelings, get gentle next steps</Body>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color="#FFF" />
+            </View>
+            <TouchableOpacity testID="home-ai-ideas" onPress={() => router.push("/ideas")} style={{ marginTop: 14, minHeight: 44, borderRadius: 9999, backgroundColor: "rgba(255,255,255,0.2)", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
+              <Ionicons name="bulb" size={15} color="#FFF" />
+              <Body style={{ color: "#FFF", fontWeight: "700", fontSize: 13 }}>AI date ideas & Love Tasks</Body>
+            </TouchableOpacity>
+          </GradientCard>
+        </View>
+
         {/* Shortcuts */}
         <View style={{ paddingHorizontal: 24, marginTop: 18, flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
           {[

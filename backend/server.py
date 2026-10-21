@@ -1482,7 +1482,9 @@ async def _couple_id_for(user: dict) -> Optional[str]:
 @api.get("/tasks")
 async def list_tasks(user: dict = Depends(get_current_user)):
     items = []
-    async for t in db.love_tasks.find({"is_active": True}).sort("created_at", -1):
+    # Global tasks + this couple's private (AI-generated) tasks
+    owner = user.get("couple_id") or user["id"]
+    async for t in db.love_tasks.find({"is_active": True, "couple_id": {"$in": [None, owner]}}).sort("created_at", -1):
         items.append(sanitize(t))
     return {"tasks": items}
 
@@ -1491,7 +1493,7 @@ async def list_tasks(user: dict = Depends(get_current_user)):
 async def today_task(user: dict = Depends(get_current_user)):
     # Deterministic pick per COUPLE per day so partners share the same task
     items = []
-    async for t in db.love_tasks.find({"is_active": True}):
+    async for t in db.love_tasks.find({"is_active": True, "couple_id": None}):
         items.append(sanitize(t))
     if not items:
         return {"task": None, "assignment": None, "partner_assignment": None}
@@ -1674,70 +1676,10 @@ async def _push_notification(user_id: str, title: str, body: str, kind: str = "g
 # the new router can share them.
 
 
-# -------- Admin: love tasks + learning --------
-@api.get("/admin/tasks")
-async def admin_tasks(user: dict = Depends(require_admin)):
-    items = []
-    async for t in db.love_tasks.find().sort("created_at", -1):
-        items.append(sanitize(t))
-    return {"tasks": items}
-
-
-@api.post("/admin/tasks")
-async def admin_create_task(body: LoveTaskIn, user: dict = Depends(require_admin)):
-    doc = {
-        "id": str(uuid.uuid4()),
-        **body.dict(),
-        "steps": [{"id": str(uuid.uuid4()), **s.dict()} for s in body.steps],
-        "created_at": now_utc().isoformat(),
-    }
-    # re-shape after dict: steps were dicts already from spread; fix:
-    doc["steps"] = [{"id": str(uuid.uuid4()), **(s if isinstance(s, dict) else s.dict())} for s in body.steps]
-    await db.love_tasks.insert_one(doc)
-    return {"task": sanitize(doc)}
-
-
-@api.patch("/admin/tasks/{task_id}")
-async def admin_update_task(task_id: str, body: LoveTaskIn, user: dict = Depends(require_admin)):
-    payload = body.dict()
-    payload["steps"] = [{"id": str(uuid.uuid4()), **(s if isinstance(s, dict) else s.dict())} for s in body.steps]
-    await db.love_tasks.update_one({"id": task_id}, {"$set": payload})
-    t = await db.love_tasks.find_one({"id": task_id})
-    return {"task": sanitize(t)}
-
-
-@api.delete("/admin/tasks/{task_id}")
-async def admin_delete_task(task_id: str, user: dict = Depends(require_admin)):
-    await db.love_tasks.delete_one({"id": task_id})
-    return {"ok": True}
-
-
-@api.get("/admin/learning")
-async def admin_learning(user: dict = Depends(require_admin)):
-    items = []
-    async for p in db.learning_playlists.find().sort("category", 1):
-        items.append(sanitize(p))
-    return {"playlists": items}
-
-
-@api.post("/admin/learning")
-async def admin_create_learning(body: LearningPlaylistIn, user: dict = Depends(require_admin)):
-    doc = {"id": str(uuid.uuid4()), **body.dict(), "created_at": now_utc().isoformat()}
-    await db.learning_playlists.insert_one(doc)
-    return {"playlist": sanitize(doc)}
-
-
-@api.patch("/admin/learning/{playlist_id}")
-async def admin_update_learning(playlist_id: str, body: LearningPlaylistIn, user: dict = Depends(require_admin)):
-    await db.learning_playlists.update_one({"id": playlist_id}, {"$set": body.dict()})
-    p = await db.learning_playlists.find_one({"id": playlist_id})
-    return {"playlist": sanitize(p)}
-
-
-@api.delete("/admin/learning/{playlist_id}")
-async def admin_delete_learning(playlist_id: str, user: dict = Depends(require_admin)):
-    await db.learning_playlists.delete_one({"id": playlist_id})
-    return {"ok": True}
+# -------- Admin: love tasks / learning / products / orders --------
+# Migrated to backend/routers/admin_content.py — models (LoveTaskIn, LearningPlaylistIn,
+# ProductIn, OrderStatusIn) remain defined in this file so both this module and the
+# admin_content router can share them.
 
 
 # -------- Store / Products --------
@@ -2070,54 +2012,7 @@ async def admin_themes_set(body: ThemeSettingsIn, user: dict = Depends(require_a
     return {"ok": True}
 
 
-# -------- Admin: products + orders --------
-@api.get("/admin/products")
-async def admin_products_list(user: dict = Depends(require_admin)):
-    items = []
-    async for p in db.products.find().sort("category", 1):
-        items.append(sanitize(p))
-    return {"products": items, "categories": PRODUCT_CATEGORIES}
-
-
-@api.post("/admin/products")
-async def admin_products_create(body: ProductIn, user: dict = Depends(require_admin)):
-    doc = {"id": str(uuid.uuid4()), **body.dict(), "created_at": now_utc().isoformat()}
-    await db.products.insert_one(doc)
-    return {"product": sanitize(doc)}
-
-
-@api.patch("/admin/products/{product_id}")
-async def admin_products_update(product_id: str, body: ProductIn, user: dict = Depends(require_admin)):
-    await db.products.update_one({"id": product_id}, {"$set": body.dict()})
-    p = await db.products.find_one({"id": product_id})
-    return {"product": sanitize(p)}
-
-
-@api.delete("/admin/products/{product_id}")
-async def admin_products_delete(product_id: str, user: dict = Depends(require_admin)):
-    await db.products.delete_one({"id": product_id})
-    return {"ok": True}
-
-
-@api.get("/admin/orders")
-async def admin_orders_list(user: dict = Depends(require_admin)):
-    items = []
-    async for o in db.orders.find().sort("created_at", -1):
-        u = await db.users.find_one({"id": o["user_id"]})
-        items.append({**sanitize(o), "user_name": u["name"] if u else None, "user_email": u["email"] if u else None})
-    return {"orders": items}
-
-
-@api.patch("/admin/orders/{order_id}")
-async def admin_orders_update(order_id: str, body: OrderStatusIn, user: dict = Depends(require_admin)):
-    await db.orders.update_one({"id": order_id}, {"$set": {"status": body.status, "updated_at": now_utc().isoformat()}})
-    o = await db.orders.find_one({"id": order_id})
-    # Notify user of status change
-    if o:
-        await _push_notification(o["user_id"], f"Order {body.status}", f"Your order #{o['id'][:8].upper()} is now {body.status}.", kind="order", ref_id=o["id"])
-    return {"order": sanitize(o)}
-
-
+# -------- Admin: razorpay / stripe settings --------
 @api.get("/admin/settings/razorpay")
 async def admin_get_razorpay(user: dict = Depends(require_admin)):
     doc = await db.app_settings.find_one({"key": "razorpay"}) or {}
@@ -2372,12 +2267,14 @@ app.include_router(api)
 
 # --- Mount modular routers (new feature endpoints live here) ---
 # Imported after ``api`` include so all shared globals in this module are defined first.
-from routers import articles as _articles, coupons as _coupons, ai_settings as _ai_settings, extras as _extras, content as _content  # noqa: E402
+from routers import articles as _articles, coupons as _coupons, ai_settings as _ai_settings, extras as _extras, content as _content, admin_content as _admin_content, ai_coach as _ai_coach  # noqa: E402
 app.include_router(_articles.router)
 app.include_router(_coupons.router)
 app.include_router(_ai_settings.router)
 app.include_router(_extras.router)
 app.include_router(_content.router)
+app.include_router(_admin_content.router)
+app.include_router(_ai_coach.router)
 
 app.add_middleware(
     CORSMiddleware,

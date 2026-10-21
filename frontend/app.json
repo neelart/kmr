@@ -8,23 +8,31 @@
     "scheme": "kamoraa",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "primaryColor": "#E24B8F",
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "com.emergent.lovemoments.s6maxc",
       "infoPlist": {
-        "NSCameraUsageDescription": "Scan Kamoraa cards to view your role."
-      },
-      "bundleIdentifier": "com.emergent.lovemoments.s6maxc"
+        "NSCameraUsageDescription": "Scan Kamoraa cards to reveal your role.",
+        "NSPhotoLibraryUsageDescription": "Pick an image to share with your partner.",
+        "NSUserNotificationsUsageDescription": "Remind you about saved memories and shared moments."
+      }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#5B1025"
+        "backgroundColor": "#E24B8F"
       },
       "edgeToEdgeEnabled": true,
+      "package": "com.emergent.lovemoments.s6maxc",
       "permissions": [
-        "CAMERA"
-      ],
-      "package": "com.emergent.lovemoments.s6maxc"
+        "CAMERA",
+        "VIBRATE",
+        "WAKE_LOCK",
+        "RECEIVE_BOOT_COMPLETED",
+        "SCHEDULE_EXACT_ALARM",
+        "USE_EXACT_ALARM"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -37,15 +45,22 @@
         "expo-splash-screen",
         {
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 200,
+          "imageWidth": 220,
           "resizeMode": "contain",
-          "backgroundColor": "#5B1025"
+          "backgroundColor": "#FFFDFC"
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "Scan Kamoraa cards to view your role."
+          "cameraPermission": "Scan Kamoraa cards to reveal your role."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/icon.png",
+          "color": "#E24B8F"
         }
       ],
       "expo-localization",

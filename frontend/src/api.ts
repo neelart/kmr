@@ -17,6 +17,8 @@ export const setToken = async (token: string | null) => {
   else await AsyncStorage.removeItem("kamoraa_token");
 };
 
+export const getToken = () => memToken;
+
 export const loadToken = async () => {
   const t = await AsyncStorage.getItem("kamoraa_token");
   memToken = t;
