@@ -177,7 +177,9 @@ async def send_chat(body: ChatMessageIn, user: dict = Depends(get_current_user))
     partner_id = couple.get("partner_b_id") if couple and user["id"] == couple.get("partner_a_id") else (couple.get("partner_a_id") if couple else None)
     if partner_id:
         await _push_notification(partner_id, "New message", body.body[:80] or "Media shared", kind="chat", ref_id=doc["id"])
-    return {"message": sanitize(doc)}
+    from routers.realtime import broadcast
+    await broadcast(cid, {"type": "chat", "message": sanitize(doc)}, exclude_user=user["id"])
+    return {"message": doc}
 
 
 # -------- Learning hub (users) --------

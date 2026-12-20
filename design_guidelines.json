@@ -1,126 +1,62 @@
 {
-  "project_name": "Kamoraa",
-  "domain": "Relationship Wellness & Connection",
-  "app_type": "hybrid_fullstack (React Native Expo Mobile + Web Admin)",
-  "design_philosophy": {
-    "theme_preference": "light_and_dark",
-    "archetype": "Archetype 5 (Jewel & Luxury) mixed with Archetype 1 (Organic & Earthy)",
-    "core_principles": [
-      "Intimate but tasteful: Use cinematic lighting, textures, and abstract forms. Never cheap, never explicit.",
-      "Wellness language: Frame features as 'guided intimacy', 'connection', 'emotional bonding'.",
-      "Tactile Cards: The card system is the heart of the app. It must feel like holding a premium deck of luxury physical cards.",
-      "Clean & Minimal: Let negative space breathe. Avoid clutter to keep cognitive load low.",
-      "Performance First: No heavy 3D animations, stick to smooth opacity/transform transitions (low credit spend/battery usage)."
-    ]
-  },
-  "colors": {
-    "brand_palette": {
-      "primary": "#5B1025",
-      "primary_light": "#8A1E3C",
-      "primary_dark": "#310612",
-      "accent_gold": "#D4AF37",
-      "accent_gold_subtle": "#F6EBCE"
-    },
-    "light_mode": {
-      "background": "#FDFBF7",
-      "surface": "#FFFFFF",
-      "surface_elevated": "#F5EFE9",
-      "text_primary": "#1C1618",
-      "text_secondary": "#5C5255",
-      "border": "#E8DDD7"
-    },
-    "dark_mode": {
-      "background": "#120B0D",
-      "surface": "#1A1013",
-      "surface_elevated": "#26171B",
-      "text_primary": "#FDFBF7",
-      "text_secondary": "#A99B9F",
-      "border": "#3A282D"
-    }
+  "app_name": "Kamoraa",
+  "personality": "3 Editorial Mobile",
+  "personality_one_liner": "Elegant, sensory, and trusting with a warm editorial feel that makes relationship building feel intentional and premium.",
+  "color": {
+    "surface": "#FFFDFC", "onSurface": "#1C191A",
+    "surfaceSecondary": "#F7F2F0", "onSurfaceSecondary": "#2C2628",
+    "surfaceTertiary": "#FFEBF2", "onSurfaceTertiary": "#E24B8F",
+    "surfaceInverse": "#2B2527", "onSurfaceInverse": "#FFFDFC",
+    "brand": "#E24B8F",
+    "brandPrimary": "#E24B8F", "onBrandPrimary": "#FFFDFC",
+    "brandSecondary": "#F5B36A", "onBrandSecondary": "#1C191A",
+    "brandTertiary": "#FFD9E8", "onBrandTertiary": "#992E5B",
+    "success": "#34D399", "onSuccess": "#064E3B",
+    "warning": "#FBBF24", "onWarning": "#78350F",
+    "error": "#F87171", "onError": "#450A0A",
+    "info": "#60A5FA", "onInfo": "#1E3A8A",
+    "border": "#EEDDDF", "borderStrong": "#E24B8F", "divider": "#F2EBEB",
+    "muted": "#8A8184", "onBrand": "#FFFDFC"
   },
   "typography": {
-    "heading_font": "Cormorant Garamond",
-    "body_font": "Manrope",
-    "hierarchy": {
-      "h1": { "size": "36px", "weight": "600", "tracking": "tight", "line_height": "1.1" },
-      "h2": { "size": "28px", "weight": "500", "tracking": "tight", "line_height": "1.2" },
-      "h3": { "size": "22px", "weight": "500", "tracking": "normal", "line_height": "1.3" },
-      "body_large": { "size": "18px", "weight": "400", "tracking": "normal", "line_height": "1.5" },
-      "body": { "size": "16px", "weight": "400", "tracking": "normal", "line_height": "1.5" },
-      "label": { "size": "12px", "weight": "600", "tracking": "widest", "text_transform": "uppercase" }
+    "displayFontFamily": "Georgia",
+    "textFontFamily": "Inter",
+    "scale": { "sm": 12, "base": 14, "lg": 16, "xl": 20, "2xl": 24 }
+  },
+  "spacing": { "rule": "Handle spacing correctly dont have extra spaces where its not required, handle padding and margin corectly and subtle for buttons and components", "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "2xl": 32, "3xl": 48 },
+  "radius_tokens": { "sm": 6, "md": 12, "lg": 20, "pill": 999 },
+  "shadow_tier": "1",
+  "navigation": "bottom_tabs",
+  "icon_set": "Ionicons",
+  "glassmorphism": {
+    "enabled": "true",
+    "do's": ["Use for bottom sheet drag handles and floating CTA containers over scrolling lists"],
+    "dont's": ["Don't use glass behind dense body text or standard list rows"]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Home",
+      "purpose": "Primary dashboard highlighting Relationship Score and Day Counter to foster connection.",
+      "states": { "loading": "Centered spinner", "empty": "Set the day you met picker", "error": "Unable to load score with retry button" },
+      "layout": "Greeting header -> Hero section (Relationship Score + Day Counter) -> Tasks / Instant Chat widgets."
     }
-  },
-  "layout_and_spacing": {
-    "base_unit": 8,
-    "screen_padding": "24px",
-    "card_radius": "16px",
-    "button_radius": "9999px",
-    "bento_spacing": "16px"
-  },
-  "ui_components": {
-    "splash_screen": {
-      "background": "Deep Burgundy (#5B1025)",
-      "element": "Central gold 'Kamoraa' logotype in Cormorant Garamond. Elegant fade-in transition.",
-      "image_overlay": "Subtle dark red silk texture overlay at 20% opacity for premium depth."
-    },
-    "cards": {
-      "general_pattern": "Ratio 3:4. Heavy use of negative space. Inner padding 24px. Subtle gradient overlays for text readability.",
-      "daily_idea_card": "Swipeable (Tinder-style mechanics). 'Skip' (left), 'Save' (right), 'Plan' (up).",
-      "locked_deck": {
-        "visuals": "Desaturated, glassmorphism overlay (blur-md), central Gold padlock icon.",
-        "text": "'Unlock Guided Intimacy'"
-      },
-      "card_reveal": {
-        "interaction": "Tap to flip. Use smooth 300ms spring animation."
-      }
-    },
-    "qr_dual_experience": {
-      "description": "Killer Feature for Partner A / Partner B content division upon scanning.",
-      "ui_treatment": "DO NOT use a simple toggle. Design as an 'Intimate Sliding Overlay' or 'Split Card' pattern. The screen visually splits or uses a physical pull gesture to reveal role-specific content. Use dark velvet/silk background textures for the hidden content. Emphasize connection: 'Your Role' vs 'Partner's Role'."
-    },
-    "subscription_gate": {
-      "pattern": "Bento layout. Highlight 'Yearly ₹3,499' as the premium gold choice. 'Monthly ₹399' as standard. 'Kamasutra Add-on' as an exclusive dark-card widget.",
-      "visuals": "Gold text accents, deep burgundy gradient background, list of wellness benefits."
-    }
-  },
-  "media_assets": {
-    "splash_and_backgrounds": [
-      {
-        "url": "https://images.unsplash.com/photo-1518893063132-36e46dbe2428?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1ODh8MHwxfHNlYXJjaHwxfHxzaWxrJTIwdGV4dHVyZSUyMGRhcmslMjByZWR8ZW58MHx8fHwxNzc2Nzg4NjMxfDA&ixlib=rb-4.1.0&q=85",
-        "category": "background",
-        "description": "Red silk texture - use as subtle background overlay (low opacity) for splash, premium screens, or empty states"
-      }
-    ],
-    "deck_covers": [
-      {
-        "url": "https://images.pexels.com/photos/7723477/pexels-photo-7723477.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
-        "category": "deck_blooming",
-        "description": "Delicate red flower on black backdrop - use as cover for 'Blooming' free deck"
-      },
-      {
-        "url": "https://images.unsplash.com/photo-1774814318335-2862c91a8bd4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjd8MHwxfHNlYXJjaHwzfHxhYnN0cmFjdCUyMGNvdXBsZSUyMHNpbGhvdWV0dGUlMjBzdW5zZXR8ZW58MHx8fHwxNzc2Nzg4NjMxfDA&ixlib=rb-4.1.0&q=85",
-        "category": "deck_romance",
-        "description": "Silhouettes of couple at sunset - use as cover for 'Romance' deck"
-      },
-      {
-        "url": "https://images.unsplash.com/photo-1614992528406-ea2dd88ea7bc?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzB8MHwxfHNlYXJjaHw0fHxhYnN0cmFjdCUyMGZpcmUlMjBkYXJrfGVufDB8fHx8MTc3Njc4ODY0Mnww&ixlib=rb-4.1.0&q=85",
-        "category": "deck_passion",
-        "description": "Lighted candle in the dark - use as cover for 'Passion' deck"
-      },
-      {
-        "url": "https://images.unsplash.com/photo-1647104568641-bd427704384c?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzF8MHwxfHNlYXJjaHwyfHxnb2xkJTIwcmluZ3MlMjBkYXJrJTIwYmFja2dyb3VuZHxlbnwwfHx8fDE3NzY3ODg2NDJ8MA&ixlib=rb-4.1.0&q=85",
-        "category": "deck_kamasutra",
-        "description": "Abstract gold rings on black background - use as premium cover for 'Kamasutra' locked deck"
-      }
-    ]
-  },
-  "testing_requirements": {
-    "data_attributes": "All interactive elements (buttons, swipe cards, deck toggles, QR scanner triggers, settings) MUST include 'data-testid' properties (e.g., 'data-testid=\"deck-kamasutra-locked\"')."
-  },
-  "web_admin_guidelines": {
-    "framework": "React + Tailwind + Shadcn UI",
-    "theme": "Light mode by default (Archetype 4: High Contrast). Use pure white backgrounds with `#5B1025` primary accents for active states.",
-    "layout": "Standard persistent sidebar navigation. Density: high (use 'Control Room' grid layout for user metrics).",
-    "components": "Use Shadcn Data Tables for users/subscriptions. Use Shadcn Cards for quick stats."
-  }
+  ],
+  "images": {},
+  "instructions_to_main_agent": [
+    "Read /app/design_guidelines_v2.md for the concise, implementation-ready spec requested for the Home hero, Task Kits, Chat, and Usability polish.",
+    "Implement the 3 areas exactly as detailed in the markdown file without modifying unnecessary code.",
+    "Ensure animations use Reanimated 4 and icons are purely Ionicons as SVG is not installed."
+  ]
 }

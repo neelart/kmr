@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../src/auth";
 import { Heading, Body, Label, Button, Card } from "../../src/ui";
 import api, { formatApiError } from "../../src/api";
+import { useRealtime } from "../../src/realtime";
 
 export default function TaskDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -17,12 +18,11 @@ export default function TaskDetail() {
   const [partnerInfo, setPartnerInfo] = useState<any>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [locked, setLocked] = useState(false);
 
   const energy = user?.energy_role;
   const roleIsA = user?.role !== "partner_b";
   const myRoleLabel = energy === "masculine" ? "For your masculine energy" : energy === "feminine" ? "For your feminine energy" : roleIsA ? "For Partner A (you)" : "For Partner B (you)";
-  const partnerEnergy = partnerInfo?.energy_role;
-  const partnerLabel = partnerEnergy === "masculine" ? "For their masculine energy" : partnerEnergy === "feminine" ? "For their feminine energy" : roleIsA ? "For Partner B" : "For Partner A";
 
   const load = useCallback(async () => {
     try {
@@ -31,16 +31,21 @@ export default function TaskDetail() {
       setMine(data.mine);
       setPartner(data.partner);
       setPartnerInfo(data.partner_info);
-    } catch (e) { setErr(formatApiError(e)); }
+    } catch (e: any) {
+      if (e?.response?.status === 403) setLocked(true);
+      setErr(formatApiError(e));
+    }
   }, [id]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  // Poll partner updates every 6s while on screen
+  // Live partner progress over the couple socket; slow polling only as a fallback
+  const { connected } = useRealtime((ev) => { if (ev.type === "task" && ev.task_id === id) load(); });
   useEffect(() => {
-    const t = setInterval(load, 6000);
+    if (connected) return;
+    const t = setInterval(load, 10000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [connected, load]);
 
   const ensureAssignment = async () => {
     if (mine) return mine;
@@ -67,7 +72,20 @@ export default function TaskDetail() {
     router.replace("/(tabs)");
   };
 
-  if (!task) return <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} />;
+  if (!task) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg, padding: 24 }}>
+        <TouchableOpacity onPress={() => router.back()}><Body style={{ color: theme.colors.primary }}>← Back</Body></TouchableOpacity>
+        {locked ? (
+          <Card testID="task-locked" style={{ marginTop: 24, alignItems: "center" }}>
+            <Ionicons name="lock-closed" size={28} color={theme.colors.primary} />
+            <Body style={{ marginTop: 10, fontWeight: "700", textAlign: "center" }}>{err}</Body>
+            <Button title="Browse Task Kits" onPress={() => router.replace("/kits" as any)} style={{ marginTop: 14 }} />
+          </Card>
+        ) : err ? <Body style={{ color: theme.colors.error, marginTop: 20 }}>{err}</Body> : null}
+      </SafeAreaView>
+    );
+  }
 
   const myDone: string[] = mine?.completed_step_ids || [];
   const partnerDone: string[] = partner?.completed_step_ids || [];
@@ -135,7 +153,7 @@ export default function TaskDetail() {
         {err ? <Body style={{ color: theme.colors.error, marginTop: 10 }}>{err}</Body> : null}
         <View style={{ height: 20 }} />
         <Button title={allDoneMine ? "Mark task completed ✓" : "Mark task completed"} onPress={complete} testID="task-complete" />
-        <Body muted style={{ textAlign: "center", fontSize: 11, marginTop: 10 }}>Steps sync between partners live. {partnerLabel.toLowerCase()}.</Body>
+        <Body muted style={{ textAlign: "center", fontSize: 11, marginTop: 10 }}>{connected ? "● Live — " : ""}Steps sync between you and {partnerInfo?.name?.split(" ")[0] || "your partner"} instantly.</Body>
       </ScrollView>
     </SafeAreaView>
   );

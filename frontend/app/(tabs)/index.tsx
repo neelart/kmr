@@ -6,6 +6,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../src/auth";
 import { Heading, Body, Label, Button, Card, GradientCard, Blob } from "../../src/ui";
 import { ScanFAB } from "../../src/scan-fab";
+import { WeeklyCheckinCard } from "../../src/weekly-checkin-card";
+import { LoveHero } from "../../src/love-hero";
 import api, { formatApiError } from "../../src/api";
 
 const STORY_IMAGES: Record<string, string> = {
@@ -26,6 +28,7 @@ export default function Home() {
   const [storyItem, setStoryItem] = useState<any | null>(null);
   const [unread, setUnread] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [heroKey, setHeroKey] = useState(0);
   const [err, setErr] = useState("");
 
   const load = useCallback(async () => {
@@ -53,8 +56,8 @@ export default function Home() {
     } catch {}
   }, []);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-  const onRefresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+  useFocusEffect(useCallback(() => { load(); setHeroKey((k) => k + 1); }, [load]));
+  const onRefresh = async () => { setRefreshing(true); setHeroKey((k) => k + 1); await load(); setRefreshing(false); };
 
   const accept = async () => {
     setErr("");
@@ -78,7 +81,7 @@ export default function Home() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bg }} edges={["top"]}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 100 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 100 }} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />}>
         {/* Decorative floating blobs */}
         <Blob size={280} color={theme.colors.lavender} top={-60} right={-40} opacity={0.35} />
         <Blob size={220} color={theme.colors.peach} top={140} left={-60} opacity={0.30} />
@@ -99,15 +102,18 @@ export default function Home() {
             )}
           </View>
           <View style={{ flexDirection: "row", gap: 10 }}>
-            <TouchableOpacity onPress={() => router.push("/chat")} testID="home-chat" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.colors.surface, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.colors.border }}>
+            <TouchableOpacity onPress={() => router.push("/chat")} testID="home-chat" hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.colors.surface, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.colors.border }}>
               <Ionicons name="chatbubble-ellipses" size={18} color={theme.colors.primary} />
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => router.push("/notifications")} testID="home-notif" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.colors.surface, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.colors.border }}>
+            <TouchableOpacity onPress={() => router.push("/notifications")} testID="home-notif" hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: theme.colors.surface, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.colors.border }}>
               <Ionicons name="notifications" size={18} color={theme.colors.primary} />
               {unread > 0 ? <View style={{ position: "absolute", top: 4, right: 6, width: 8, height: 8, borderRadius: 4, backgroundColor: theme.colors.gold }} /> : null}
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* Hero: Relationship score + Day counter */}
+        <LoveHero refreshKey={heroKey} />
 
         {/* Story strip (daily ideas) — your story + partner's story first, then category picks */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 16, gap: 14 }}>
@@ -205,9 +211,10 @@ export default function Home() {
           </View>
         ) : null}
 
-        {/* AI Coach */}
-        <View style={{ paddingHorizontal: 24, marginTop: 22 }}>
-          <Label>Ask Kamoraa</Label>
+        {/* Weekly check-in + AI Coach */}
+        <View style={{ paddingHorizontal: 24 }}>
+          <WeeklyCheckinCard />
+          <Label style={{ marginTop: 22 }}>Ask Kamoraa</Label>
           <GradientCard testID="home-ai-coach" onPress={() => router.push("/coach")} style={{ marginTop: 10 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
               <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: "rgba(255,255,255,0.22)", alignItems: "center", justifyContent: "center" }}>
@@ -233,11 +240,13 @@ export default function Home() {
             { path: "/calendar", label: "Memory Calendar", icon: "calendar" },
             { path: "/analytics", label: "Analytics", icon: "pulse" },
             { path: "/learning", label: "Learning Hub", icon: "school" },
+            { path: "/kits", label: "Task Kits", icon: "gift" },
+            { path: "/ideas", label: "AI Date Ideas", icon: "bulb" },
           ].map((s) => (
             <TouchableOpacity key={s.path} onPress={() => router.push(s.path as any)} testID={`shortcut-${s.label.toLowerCase().replace(/\s+/g, "-")}`} style={{ flex: 1, minWidth: "46%", backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 16, padding: 16 }}>
               <Ionicons name={s.icon as any} size={20} color={theme.colors.primary} />
               <Body style={{ marginTop: 8, fontWeight: "700", fontSize: 14 }}>{s.label}</Body>
-              <Body muted style={{ fontSize: 11, marginTop: 2 }}>Tap to open</Body>
+              <Ionicons name="chevron-forward" size={14} color={theme.colors.textMuted} style={{ position: "absolute", top: 16, right: 14 }} />
             </TouchableOpacity>
           ))}
         </View>

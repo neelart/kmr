@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 6: tested the new he/she/admin accounts, the relationship score, the met-on day counter, the WebSocket realtime channel (chat, typing, task), Task Kits (Razorpay mock, Stripe checkout, owned/locked gating, admin CRUD) and the endpoints moved into routers/couples.py and routers/tasks.py. Backend: 27/28 new tests passed. The one failure is by design: /auth/login returns 403 'Use admin login' for the admin account, and the frontend then calls admin-login and redirects to /admin/dashboard, which I verified in the UI. Older suites: 60/63 passed with the new credentials. The 3 failures are out-of-date test assertions, not app bugs (plan names now map to 'unlimited_love'). Frontend at 390x844: these all work: hero score card and score sheet (5 bars, close), met sheet (future-date and bad-format errors, save updates Day N, partner sees the same count), live chat between two browser contexts (messages, 'Online now', 'typing…' bubble that clears after idle), live partner step updates on the task page, the locked task card, Store banner → kits list (OWNED/LOCKED) → kit detail → Razorpay mock unlock → unlocked banner → owned task rows open /task/{id}, the admin redirect from the regular login, the admin task-kits page (add kit), and the admin Love tasks 'Kit slug' input. Coach, weekly check-in card and games screens load. MAIN BUG: if the page is loaded directly on /chat (refresh or deep link), the WebSocket never connects and the status stays 'Reconnecting…'. Chat falls back to polling every 8s. Deprecated packages detected: expo-barcode-scanner is in package.json but not used.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "WS /api/ws (invalid token)", "issue": "With a bad or expired token the socket is closed before accept(), so the client gets an HTTP 403 handshake rejection, not close code 4401. The browser reports code 1006, and realtime.ts only stops retrying on 4401/4403, so an expired token keeps reconnecting forever (backoff up to 64s). Fix: call `await websocket.accept()` before `await websocket.close(code=4401)` (same for 4403). Reference: backend/routers/realtime.py:45-53"},
+      {"endpoint": "WS rooms", "issue": "_rooms is held in process memory. This works with the current single uvicorn worker, but realtime breaks with more than one worker or replica unless pub/sub (e.g. Redis) is added. Reference: backend/routers/realtime.py:18"},
+      {"endpoint": "POST /api/task-kits/razorpay/verify", "issue": "In mock mode (no keys) any user can unlock any kit for free with any payment_id. This is expected for now (MOCKED), but production must have Razorpay keys configured."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "src/realtime.ts connect() on cold load", "issue": "Loading /chat, /task/{id} or /kits/{slug} directly (refresh, deep link, or a push-notification cold start) mounts useRealtime before AuthProvider.loadToken() has set memToken. connect() returns early because there is no token and is never tried again (only AppState 'active' retries). Result: chat-status stays 'Reconnecting…' indefinitely, no typing indicator, and messages only arrive by the 8s polling fallback. Reproduced: logged in as she, page.goto('/chat'), status was 'Reconnecting…' for 14s+ and no /api/ws socket was opened. Navigating in-app, or reloading on '/', works. Fix: call connect() once the token is set (e.g. export a reconnect from setToken/loadToken, or retry in connect when the token is missing).", "testID": "chat-status", "priority": "HIGH"},
+      {"component": "kits/[slug] after purchase", "issue": "For roughly 0.5-1s after verify, 'Unlocked for you both' shows while task rows are still locked and kit-buy still shows its spinner, because setJustUnlocked(true) runs before load() finishes. Cosmetic: set both together after load. Reference: app/kits/[slug].tsx:60-61", "testID": "kit-unlocked-banner", "priority": "LOW"},
+      {"component": "task/[id] footer copy", "issue": "Footer reads '● Live — Steps sync between partners instantly. for partner b.' The lower-case partnerLabel joined onto the sentence reads badly. Reference: app/task/[id].tsx:158", "testID": "", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Chat/Task realtime after direct URL load", "issue": "Same root cause as the realtime.ts ui_bug: no socket after a cold load on a realtime screen.", "affected_testIDs": ["chat-status", "chat-typing"]}
+    ],
+    "design_issues": [
+      {"screen": "Admin (desktop 1920px)", "issues": ["Admin pages still render inside the ~340px phone frame on desktop: the page heading is clipped ('ove asks'), inputs are truncated, and kit card titles wrap one letter per line. Already known as low priority."]}
+    ],
+    "react_native_issues": [
+      {"component": "expo-barcode-scanner", "issue": "Deprecated package listed in dependencies but not imported anywhere. Reference: frontend/package.json:26"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter6_score_kits_realtime.py", "/app/test_reports/pytest/iter6.xml"],
+  "action_items": [
+    "HIGH: Fix the realtime cold-load race in src/realtime.ts. Make sure connect() runs after the token has loaded (e.g. call connect() from setToken/loadToken when listeners exist, or retry while the token is missing), so a refresh or deep link on /chat, /task/[id] or /kits/[slug] goes live.",
+    "In routers/realtime.py, accept() before close(4401/4403) so the client can see the code and stop reconnecting on invalid or expired tokens.",
+    "In realtime.ts onclose, only clear the module-level socket if it is still this socket (`if (ws === sock) ws = null`), so a late close from an old socket cannot wipe out a newer connection.",
+    "Remove expo-barcode-scanner from package.json (deprecated, unused; expo-camera is already installed).",
+    "Cosmetic: kit detail post-purchase state ordering; task footer copy."
+  ],
+  "critical_code_review_comments": [
+    "server.py is still 2066 lines (over the 700-line guideline); keep splitting it into routers.",
+    "realtime.ts sock.onclose sets ws = null unconditionally. If disconnect() and connect() run quickly in a row, the old socket's late onclose can null out the new socket and report connected=false while it is actually open (once, right after in-app navigation, she's chat showed 'Reconnecting…' for about 3s while still receiving live events).",
+    "GET /couples/score writes daily_presence on every call (a GET with a side effect). Acceptable, but note it.",
+    "Admin create kit accepts any slug characters after lowercasing and replacing spaces. Consider validating against ^[a-z0-9-]+$."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter6_score_kits_realtime.py (new)",
+    "/app/backend/tests/test_kamoraa_backend.py, test_payments_and_admin_settings.py, test_store_orders_themes.py, test_games_and_checkin.py, test_ai_gemini.py: credentials changed to he@/she@ with Admin@1k; subscription_tier assertions now accept 'unlimited_love'"
+  ],
+  "success_rate": {"backend": "96% (27/28 new; the failure is expected by design); older suites 60/63, failures are out-of-date assertions", "frontend": "92% (all requested flows work after in-app navigation; WebSocket fails after a direct cold load)"},
+  "seed_data_creation": "None left behind on purpose. The demo couple now owns date-night-home (bought through the Razorpay mock in backend tests). spice-sparkle was bought through the UI test and then removed with $pull from the couple's unlocked_kits. met_on was restored to 2024-02-14. TEST_ chat messages were deleted by id. Test kits test-kit-iter6 and test-ui-kit6 were deleted. Extra payment_transactions and notifications rows from the tests remain. About 86 TEST users from older suites' free_user fixtures exist.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && set +a && EXPO_PUBLIC_BACKEND_URL=<public url> pytest tests/test_iter6_score_kits_realtime.py -v. The test that buys date-night-home skips if it is already owned (it is now); spice-sparkle stays locked for the negative 403 tests. To retest the realtime fix: log in, then page.goto('/chat') directly and expect chat-status to become 'Live…' or 'Online now' within a few seconds. The home chat button testID is home-chat. The Store tab label is 'Store' (shown upper-case via CSS). The admin Love tasks form only renders after tapping admin-new-task. test_kamoraa_backend.py::TestSubscription::test_mock_purchase_monthly still fails at line 274 (it expects a deck to stay locked, but unlimited_love unlocks all decks), so that assertion needs updating.",
+  "rca_of_issue": "Realtime cold load: app/_layout.tsx renders the Stack while AuthProvider (src/auth.tsx:73) is still awaiting loadToken(). The chat screen's useRealtime effect calls connect(), which reads getToken() (memToken), gets null and returns without scheduling a retry. Nothing calls connect() again once the token loads, except an AppState change that never fires on web. Mitigation: trigger connect() after the token is loaded/set, or have connect() retry on a short timer while listeners exist and there is no token."
+}

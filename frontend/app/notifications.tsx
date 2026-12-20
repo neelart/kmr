@@ -39,7 +39,7 @@ export default function Notifications() {
           {items.map((n) => (
             <Card key={n.id} style={{ backgroundColor: n.is_read ? theme.colors.surface : theme.colors.goldSubtle, borderColor: n.is_read ? theme.colors.border : theme.colors.gold }}>
               <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
-                <Ionicons name={n.kind === "order" ? "cube" : n.kind === "chat" ? "chatbubble" : "notifications"} size={18} color={theme.colors.primary} style={{ marginTop: 2 }} />
+                <Ionicons name={n.kind === "order" ? "cube" : n.kind === "chat" ? "chatbubble" : n.kind === "checkin" ? "leaf" : "notifications"} size={18} color={theme.colors.primary} style={{ marginTop: 2 }} />
                 <View style={{ flex: 1 }}>
                   <Body style={{ fontWeight: "700" }}>{n.title}</Body>
                   <Body style={{ marginTop: 4, fontSize: 13 }}>{n.body}</Body>

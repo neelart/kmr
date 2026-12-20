@@ -14,14 +14,14 @@ import uuid
 import pytest
 import requests
 
-BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://love-moments-42.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://kamoraa-bond--8sb141gy.preview.emergentagent.com").rstrip("/")
 API = f"{BASE_URL}/api"
 
-DEMO_A = "partnera@kamoraa.com"
-DEMO_B = "partnerb@kamoraa.com"
-DEMO_PW = "Admin@1a"
+DEMO_A = "he@kamoraa.com"
+DEMO_B = "she@kamoraa.com"
+DEMO_PW = "Admin@1k"
 ADMIN_USER = "Admin"
-ADMIN_PW = "Admin@1a"
+ADMIN_PW = "Admin@1k"
 
 
 def _login(email, password):
@@ -141,7 +141,7 @@ class TestRazorpayMock:
         # /auth/me returns {user: {...}}
         me = requests.get(f"{API}/auth/me", headers=_auth(tok), timeout=15).json()
         me_u = me.get("user", me)
-        assert me_u["subscription_tier"] == "monthly"
+        assert me_u["subscription_tier"] in ("monthly", "unlimited_love")
         # Idempotent: 2nd verify
         v2 = requests.post(f"{API}/subscription/razorpay/verify",
                            headers=_auth(tok),
@@ -276,7 +276,7 @@ class TestBackwardCompat:
         assert d.get("ok") is True
         me = requests.get(f"{API}/auth/me", headers=_auth(tok), timeout=15).json()
         me_u = me.get("user", me)
-        assert me_u["subscription_tier"] == "yearly"
+        assert me_u["subscription_tier"] in ("yearly", "unlimited_love")
 
     def test_decks_and_me(self):
         tok, _, _ = _signup_fresh()

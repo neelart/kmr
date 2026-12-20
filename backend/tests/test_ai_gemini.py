@@ -22,18 +22,18 @@ import uuid
 import pytest
 import requests
 
-BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://love-moments-42.preview.emergentagent.com").rstrip("/")
+BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://kamoraa-bond--8sb141gy.preview.emergentagent.com").rstrip("/")
 
 
 # ---------------- helpers ----------------
-def _login(email: str, password: str = "Admin@1a") -> str:
+def _login(email: str, password: str = "Admin@1k") -> str:
     r = requests.post(f"{BASE}/api/auth/login", json={"email": email, "password": password}, timeout=20)
     assert r.status_code == 200, r.text
     return r.json()["token"]
 
 
 def _admin_login() -> str:
-    r = requests.post(f"{BASE}/api/auth/admin-login", json={"username": "Admin", "password": "Admin@1a"}, timeout=20)
+    r = requests.post(f"{BASE}/api/auth/admin-login", json={"username": "Admin", "password": "Admin@1k"}, timeout=20)
     assert r.status_code == 200, r.text
     return r.json()["token"]
 
@@ -52,8 +52,8 @@ def _reset_quota():
 def tokens():
     _reset_quota()
     return {
-        "a": _login("partnera@kamoraa.com"),  # pro_love — unlimited
-        "b": _login("partnerb@kamoraa.com"),  # free — 5/day
+        "a": _login("he@kamoraa.com"),  # pro_love — unlimited
+        "b": _login("she@kamoraa.com"),  # free — 5/day
         "admin": _admin_login(),
     }
 

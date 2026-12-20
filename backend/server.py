@@ -41,11 +41,11 @@ MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
 JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGORITHM = "HS256"
-ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@kamoraa.com")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin@1a")
-DEMO_A_EMAIL = os.environ.get("DEMO_PARTNER_A_EMAIL", "partnera@kamoraa.com")
-DEMO_B_EMAIL = os.environ.get("DEMO_PARTNER_B_EMAIL", "partnerb@kamoraa.com")
-DEMO_PASSWORD = os.environ.get("DEMO_PARTNER_PASSWORD", "Admin@1a")
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@kamora.com")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "Admin@1k")
+DEMO_A_EMAIL = os.environ.get("DEMO_PARTNER_A_EMAIL", "he@kamoraa.com")
+DEMO_B_EMAIL = os.environ.get("DEMO_PARTNER_B_EMAIL", "she@kamoraa.com")
+DEMO_PASSWORD = os.environ.get("DEMO_PARTNER_PASSWORD", "Admin@1k")
 STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "")
 
 client = AsyncIOMotorClient(MONGO_URL)
@@ -625,6 +625,10 @@ async def on_startup():
                 "created_at": now_utc().isoformat(),
             })
         logger.info("Seeded demo couple (Partner A + Partner B).")
+    # Keep demo passwords in sync with env
+    for demo in (a, b):
+        if demo and not verify_password(DEMO_PASSWORD, demo.get("password_hash", "")):
+            await db.users.update_one({"id": demo["id"]}, {"$set": {"password_hash": hash_password(DEMO_PASSWORD)}})
 
     # Seed admin
     existing = await db.users.find_one({"email": ADMIN_EMAIL})
@@ -706,6 +710,8 @@ async def on_startup():
                 "created_at": now_utc().isoformat(),
             })
 
+    from routers.task_kits import seed_task_kits
+    await seed_task_kits()
     logger.info("Seed complete.")
 
 
@@ -796,62 +802,7 @@ async def update_me(body: UpdateProfileIn, user: dict = Depends(get_current_user
     return {"user": sanitize(new_user)}
 
 
-# -------- Couple Routes --------
-@api.post("/couples/invite")
-async def create_invite(user: dict = Depends(get_current_user)):
-    if user.get("couple_id"):
-        couple = await db.couples.find_one({"id": user["couple_id"]})
-        if couple and couple.get("partner_b_id"):
-            raise HTTPException(status_code=400, detail="Already linked to a partner")
-        if couple:
-            return {"invite_code": couple["invite_code"], "couple_id": couple["id"]}
-    code = gen_code(6)
-    cid = str(uuid.uuid4())
-    await db.couples.insert_one({
-        "id": cid,
-        "partner_a_id": user["id"],
-        "partner_b_id": None,
-        "invite_code": code,
-        "linked_at": None,
-        "created_at": now_utc().isoformat(),
-    })
-    await db.users.update_one({"id": user["id"]}, {"$set": {"couple_id": cid}})
-    return {"invite_code": code, "couple_id": cid}
-
-
-@api.post("/couples/link")
-async def link_partner(body: LinkPartnerIn, user: dict = Depends(get_current_user)):
-    couple = await db.couples.find_one({"invite_code": body.invite_code.upper()})
-    if not couple:
-        raise HTTPException(status_code=404, detail="Invalid invite code")
-    if couple["partner_a_id"] == user["id"]:
-        raise HTTPException(status_code=400, detail="You cannot link to yourself")
-    if couple.get("partner_b_id"):
-        raise HTTPException(status_code=400, detail="This couple is already linked")
-    # Assign partner_b role
-    new_role = "partner_b" if user["role"] != "partner_b" else "partner_b"
-    await db.couples.update_one({"id": couple["id"]}, {"$set": {
-        "partner_b_id": user["id"],
-        "linked_at": now_utc().isoformat(),
-    }})
-    await db.users.update_one({"id": user["id"]}, {"$set": {"couple_id": couple["id"], "role": new_role}})
-    await db.users.update_one({"id": couple["partner_a_id"]}, {"$set": {"role": "partner_a"}})
-    return {"ok": True, "couple_id": couple["id"]}
-
-
-@api.get("/couples/me")
-async def my_couple(user: dict = Depends(get_current_user)):
-    if not user.get("couple_id"):
-        return {"couple": None, "partner": None}
-    couple = await db.couples.find_one({"id": user["couple_id"]})
-    partner_id = couple.get("partner_b_id") if user["id"] == couple.get("partner_a_id") else couple.get("partner_a_id")
-    partner = None
-    if partner_id:
-        p = await db.users.find_one({"id": partner_id})
-        if p:
-            partner = {"id": p["id"], "name": p["name"], "role": p.get("role")}
-    couple = sanitize(couple)
-    return {"couple": couple, "partner": partner}
+# -------- Couple Routes -------- (moved to routers/couples.py)
 
 
 # -------- Decks & Cards --------
@@ -1298,6 +1249,9 @@ async def stripe_webhook(request: Request):
             elif tx.get("kamoraa_order_id"):
                 await db.orders.update_one({"id": tx["kamoraa_order_id"]}, {"$set": {"payment_status": "paid", "status": "processing", "updated_at": now_utc().isoformat()}})
                 await _push_notification(tx["user_id"], "Payment received", "We're preparing your order.", kind="order", ref_id=tx["kamoraa_order_id"])
+            elif tx.get("kit_slug"):
+                from routers.task_kits import grant_kit
+                await grant_kit(tx["user_id"], tx["kit_slug"])
             await db.payment_transactions.update_one({"session_id": ev.session_id}, {"$set": {"payment_status": "paid", "status": "complete", "updated_at": now_utc().isoformat()}})
     return {"ok": True}
 
@@ -1403,6 +1357,7 @@ class LoveTaskIn(BaseModel):
     category: str = "romantic"
     estimated_minutes: int = 30
     is_active: bool = True
+    kit_slug: Optional[str] = None  # set when the task belongs to a Task Kit
 
 
 class TaskAcceptIn(BaseModel):
@@ -1474,187 +1429,7 @@ class LearningPlaylistIn(BaseModel):
     is_active: bool = True
 
 
-# -------- Love Task endpoints --------
-async def _couple_id_for(user: dict) -> Optional[str]:
-    return user.get("couple_id")
-
-
-@api.get("/tasks")
-async def list_tasks(user: dict = Depends(get_current_user)):
-    items = []
-    # Global tasks + this couple's private (AI-generated) tasks
-    owner = user.get("couple_id") or user["id"]
-    async for t in db.love_tasks.find({"is_active": True, "couple_id": {"$in": [None, owner]}}).sort("created_at", -1):
-        items.append(sanitize(t))
-    return {"tasks": items}
-
-
-@api.get("/tasks/today")
-async def today_task(user: dict = Depends(get_current_user)):
-    # Deterministic pick per COUPLE per day so partners share the same task
-    items = []
-    async for t in db.love_tasks.find({"is_active": True, "couple_id": None}):
-        items.append(sanitize(t))
-    if not items:
-        return {"task": None, "assignment": None, "partner_assignment": None}
-    couple_seed_key = user.get("couple_id") or user["id"]
-    seed = int(now_utc().strftime("%Y%m%d")) + sum(ord(c) for c in couple_seed_key[:8])
-    rnd = random.Random(seed)
-    task = rnd.choice(items)
-    today_iso = now_utc().strftime("%Y-%m-%d")
-    assignment = await db.task_assignments.find_one({"user_id": user["id"], "task_id": task["id"], "scheduled_for": today_iso})
-    # Fetch partner assignment so the couple can sync step progress
-    partner_assignment = None
-    cid = user.get("couple_id")
-    if cid:
-        couple = await db.couples.find_one({"id": cid})
-        if couple:
-            partner_id = couple.get("partner_b_id") if user["id"] == couple.get("partner_a_id") else couple.get("partner_a_id")
-            if partner_id:
-                partner_assignment = await db.task_assignments.find_one({"user_id": partner_id, "task_id": task["id"], "scheduled_for": today_iso})
-    return {
-        "task": task,
-        "assignment": sanitize(assignment) if assignment else None,
-        "partner_assignment": sanitize(partner_assignment) if partner_assignment else None,
-    }
-
-
-@api.post("/tasks/accept")
-async def accept_task(body: TaskAcceptIn, user: dict = Depends(get_current_user)):
-    task = await db.love_tasks.find_one({"id": body.task_id, "is_active": True})
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    scheduled_for = body.scheduled_for or now_utc().strftime("%Y-%m-%d")
-    existing = await db.task_assignments.find_one({"user_id": user["id"], "task_id": body.task_id, "scheduled_for": scheduled_for})
-    if existing:
-        return {"assignment": sanitize(existing)}
-    doc = {
-        "id": str(uuid.uuid4()),
-        "user_id": user["id"],
-        "couple_id": user.get("couple_id"),
-        "task_id": body.task_id,
-        "scheduled_for": scheduled_for,
-        "status": "accepted",
-        "completed_step_ids": [],
-        "created_at": now_utc().isoformat(),
-        "updated_at": now_utc().isoformat(),
-    }
-    await db.task_assignments.insert_one(doc)
-    return {"assignment": sanitize(doc)}
-
-
-@api.patch("/tasks/assignments/{assignment_id}")
-async def update_assignment(assignment_id: str, body: TaskUpdateIn, user: dict = Depends(get_current_user)):
-    asg = await db.task_assignments.find_one({"id": assignment_id, "user_id": user["id"]})
-    if not asg:
-        raise HTTPException(status_code=404, detail="Assignment not found")
-    update: dict = {"updated_at": now_utc().isoformat()}
-    if body.action == "complete":
-        update["status"] = "completed"
-        update["completed_at"] = now_utc().isoformat()
-    elif body.action == "skip":
-        update["status"] = "skipped"
-    elif body.action == "reschedule":
-        update["status"] = "rescheduled"
-        update["scheduled_for"] = body.scheduled_for or (now_utc() + timedelta(days=1)).strftime("%Y-%m-%d")
-    if body.completed_step_ids is not None:
-        update["completed_step_ids"] = body.completed_step_ids
-    await db.task_assignments.update_one({"id": assignment_id}, {"$set": update})
-    asg = await db.task_assignments.find_one({"id": assignment_id})
-    return {"assignment": sanitize(asg)}
-
-
-@api.post("/tasks/assignments/{assignment_id}/check-step")
-async def check_step(assignment_id: str, body: TaskStepCheckIn, user: dict = Depends(get_current_user)):
-    asg = await db.task_assignments.find_one({"id": assignment_id, "user_id": user["id"]})
-    if not asg:
-        raise HTTPException(status_code=404, detail="Assignment not found")
-    completed = set(asg.get("completed_step_ids", []) or [])
-    if body.done:
-        completed.add(body.step_id)
-    else:
-        completed.discard(body.step_id)
-    await db.task_assignments.update_one({"id": assignment_id}, {"$set": {"completed_step_ids": list(completed), "updated_at": now_utc().isoformat()}})
-    asg = await db.task_assignments.find_one({"id": assignment_id})
-    return {"assignment": sanitize(asg)}
-
-
-@api.get("/tasks/{task_id}/progress")
-async def task_progress(task_id: str, date: Optional[str] = None, user: dict = Depends(get_current_user)):
-    target_date = date or now_utc().strftime("%Y-%m-%d")
-    task = await db.love_tasks.find_one({"id": task_id})
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    mine = await db.task_assignments.find_one({"user_id": user["id"], "task_id": task_id, "scheduled_for": target_date})
-    partner = None
-    partner_info = None
-    cid = user.get("couple_id")
-    if cid:
-        couple = await db.couples.find_one({"id": cid})
-        if couple:
-            partner_id = couple.get("partner_b_id") if user["id"] == couple.get("partner_a_id") else couple.get("partner_a_id")
-            if partner_id:
-                partner = await db.task_assignments.find_one({"user_id": partner_id, "task_id": task_id, "scheduled_for": target_date})
-                p = await db.users.find_one({"id": partner_id})
-                if p:
-                    partner_info = {"id": p["id"], "name": p["name"], "role": p.get("role"), "energy_role": p.get("energy_role")}
-    return {
-        "task": sanitize(task),
-        "mine": sanitize(mine) if mine else None,
-        "partner": sanitize(partner) if partner else None,
-        "partner_info": partner_info,
-    }
-
-
-@api.get("/tasks/assignments")
-async def my_assignments(status: Optional[str] = None, user: dict = Depends(get_current_user)):
-    q = {"user_id": user["id"]}
-    if status:
-        q["status"] = status
-    items = []
-    async for a in db.task_assignments.find(q).sort("scheduled_for", -1).limit(50):
-        task = await db.love_tasks.find_one({"id": a["task_id"]})
-        items.append({**sanitize(a), "task": sanitize(task) if task else None})
-    return {"assignments": items}
-
-
-@api.get("/tasks/upcoming")
-async def upcoming_tasks(user: dict = Depends(get_current_user)):
-    today_iso = now_utc().strftime("%Y-%m-%d")
-    items = []
-    async for a in db.task_assignments.find({"user_id": user["id"], "status": {"$in": ["accepted", "rescheduled"]}, "scheduled_for": {"$gte": today_iso}}).sort("scheduled_for", 1).limit(10):
-        task = await db.love_tasks.find_one({"id": a["task_id"]})
-        items.append({**sanitize(a), "task": sanitize(task) if task else None})
-    return {"upcoming": items}
-
-
-# -------- Analytics --------
-@api.get("/analytics/love")
-async def love_analytics(user: dict = Depends(get_current_user)):
-    week_start = (now_utc() - timedelta(days=7)).isoformat()
-    tasks_completed = await db.task_assignments.count_documents({"user_id": user["id"], "status": "completed", "completed_at": {"$gte": week_start}})
-    all_completed = await db.task_assignments.count_documents({"user_id": user["id"], "status": "completed"})
-    # Active days in last 7 days (any activity)
-    active_dates = set()
-    async for a in db.activities.find({"user_id": user["id"], "timestamp": {"$gte": week_start}}):
-        active_dates.add(a["timestamp"][:10])
-    async for a in db.task_assignments.find({"user_id": user["id"], "updated_at": {"$gte": week_start}}):
-        active_dates.add(a["updated_at"][:10])
-    notes_count = await db.notebook_entries.count_documents({"couple_id": user.get("couple_id") or "__none__"})
-    # Positive-only emotional message
-    if tasks_completed >= 5:
-        message = f"You've created {tasks_completed} meaningful moments this week ❤️"
-    elif tasks_completed >= 1:
-        message = "Great consistency this week — keep going ✨"
-    else:
-        message = "You're growing closer every day ❤️"
-    return {
-        "tasks_completed_week": tasks_completed,
-        "tasks_completed_total": all_completed,
-        "active_days_week": len(active_dates),
-        "notebook_entries": notes_count,
-        "message": message,
-    }
+# -------- Love Task + analytics endpoints -------- (moved to routers/tasks.py)
 
 
 # -------- Notifications helper (kept here; used by legacy endpoints and content router) --------
@@ -2267,7 +2042,7 @@ app.include_router(api)
 
 # --- Mount modular routers (new feature endpoints live here) ---
 # Imported after ``api`` include so all shared globals in this module are defined first.
-from routers import articles as _articles, coupons as _coupons, ai_settings as _ai_settings, extras as _extras, content as _content, admin_content as _admin_content, ai_coach as _ai_coach  # noqa: E402
+from routers import articles as _articles, coupons as _coupons, ai_settings as _ai_settings, extras as _extras, content as _content, admin_content as _admin_content, ai_coach as _ai_coach, games as _games, weekly_checkin as _weekly_checkin, realtime as _realtime, couples as _couples, tasks as _tasks, task_kits as _task_kits  # noqa: E402
 app.include_router(_articles.router)
 app.include_router(_coupons.router)
 app.include_router(_ai_settings.router)
@@ -2275,6 +2050,12 @@ app.include_router(_extras.router)
 app.include_router(_content.router)
 app.include_router(_admin_content.router)
 app.include_router(_ai_coach.router)
+app.include_router(_games.router)
+app.include_router(_weekly_checkin.router)
+app.include_router(_realtime.router)
+app.include_router(_couples.router)
+app.include_router(_tasks.router)
+app.include_router(_task_kits.router)
 
 app.add_middleware(
     CORSMiddleware,

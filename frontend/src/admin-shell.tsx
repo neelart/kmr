@@ -11,6 +11,7 @@ const NAV = [
   { path: "/admin/decks", label: "Decks", icon: "albums" },
   { path: "/admin/cards", label: "Cards", icon: "card" },
   { path: "/admin/tasks", label: "Love tasks", icon: "heart" },
+  { path: "/admin/task-kits", label: "Task kits", icon: "gift" },
   { path: "/admin/learning", label: "Learning", icon: "school" },
   { path: "/admin/articles", label: "Articles", icon: "document-text" },
   { path: "/admin/users", label: "Users", icon: "people" },
@@ -21,6 +22,7 @@ const NAV = [
   { path: "/admin/coupons", label: "Coupons", icon: "pricetag" },
   { path: "/admin/orders", label: "Orders", icon: "cube" },
   { path: "/admin/themes", label: "Themes", icon: "color-palette" },
+  { path: "/admin/game-challenges", label: "Game challenges", icon: "dice" },
   { path: "/admin/ai-settings", label: "AI settings", icon: "sparkles" },
   { path: "/admin/settings", label: "Settings", icon: "settings" },
 ];

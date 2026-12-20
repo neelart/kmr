@@ -3,11 +3,13 @@ import { View, ScrollView, TouchableOpacity } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../src/auth";
-import { Heading, Body, Label, Button, Card } from "../../src/ui";
+import { Heading, Body, Label, Button, Card, GradientCard } from "../../src/ui";
+import { useRouter } from "expo-router";
 import api from "../../src/api";
 
 export default function GamesTab() {
   const { theme, user } = useAuth();
+  const router = useRouter();
   const [mode, setMode] = useState<"menu" | "truth-dare" | "challenge">("menu");
   const [setId, setSetId] = useState<1 | 2>(1);
   const [questions, setQuestions] = useState<any[]>([]);
@@ -121,16 +123,22 @@ export default function GamesTab() {
           </View>
         </Card>
 
-        <Card style={{ marginBottom: 14, opacity: 0.5 }} testID="game-story-locked">
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <View style={{ flex: 1 }}>
-              <Label>Coming soon</Label>
-              <Heading size="md" style={{ marginTop: 6 }}>Story Mode</Heading>
-              <Body muted style={{ marginTop: 4 }}>Board games reimagined for couples.</Body>
+        <Label style={{ marginTop: 10, marginBottom: 10 }}>Story Mode · board games for two</Label>
+        {[
+          { path: "/story/snakes", id: "game-story-snakes", emoji: "🪜", title: "Love Ladders", sub: "Snakes & Ladders with a romantic challenge on every square." },
+          { path: "/story/ludo", id: "game-story-ludo", emoji: "🎲", title: "Love Ludo", sub: "Race your hearts home — captures come with a sweet twist." },
+        ].map((g) => (
+          <GradientCard key={g.id} testID={g.id} onPress={() => router.push(g.path as any)} style={{ marginBottom: 14 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+              <Body style={{ fontSize: 34, lineHeight: 42 }}>{g.emoji}</Body>
+              <View style={{ flex: 1 }}>
+                <Heading size="md" style={{ color: "#FFF", fontStyle: "italic" }}>{g.title}</Heading>
+                <Body style={{ color: "rgba(255,255,255,0.92)", marginTop: 4, fontSize: 13 }}>{g.sub}</Body>
+              </View>
+              <Ionicons name="play-circle" size={32} color="#FFF" />
             </View>
-            <Ionicons name="hourglass" size={28} color={theme.colors.textMuted} />
-          </View>
-        </Card>
+          </GradientCard>
+        ))}
       </ScrollView>
     </SafeAreaView>
   );

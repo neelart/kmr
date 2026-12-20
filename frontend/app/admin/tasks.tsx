@@ -29,7 +29,7 @@ export default function AdminTasks() {
 
   const save = async () => {
     setErr("");
-    const payload = { ...form, estimated_minutes: parseInt(form.estimated_minutes) || 30 };
+    const payload = { ...form, estimated_minutes: parseInt(form.estimated_minutes) || 30, kit_slug: (form.kit_slug || "").trim() || null };
     try {
       if (editing?.id) await api.patch(`/admin/tasks/${editing.id}`, payload);
       else await api.post("/admin/tasks", payload);
@@ -62,6 +62,7 @@ export default function AdminTasks() {
             <TextInput value={form.category} onChangeText={(t) => setForm({ ...form, category: t })} placeholder="Category (romantic/playful/intimate)" placeholderTextColor={theme.colors.textMuted} style={{ ...input, flex: 2 }} />
             <TextInput value={form.estimated_minutes} onChangeText={(t) => setForm({ ...form, estimated_minutes: t })} keyboardType="numeric" placeholder="Minutes" placeholderTextColor={theme.colors.textMuted} style={{ ...input, flex: 1 }} />
           </View>
+          <TextInput value={form.kit_slug || ""} onChangeText={(t) => setForm({ ...form, kit_slug: t })} placeholder="Kit slug (optional — e.g. date-night-home; empty = free task)" placeholderTextColor={theme.colors.textMuted} autoCapitalize="none" style={input} testID="admin-task-kit" />
           <Label style={{ marginTop: 4, marginBottom: 6 }}>Steps</Label>
           {form.steps.map((s: any, i: number) => (
             <View key={i} style={{ backgroundColor: theme.colors.surfaceElevated, borderRadius: 10, padding: 10, marginBottom: 10 }}>
@@ -89,7 +90,7 @@ export default function AdminTasks() {
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <View style={{ flex: 1 }}>
                 <Body style={{ fontWeight: "700" }}>{t.title}</Body>
-                <Body muted style={{ fontSize: 12 }}>{t.category} · {t.estimated_minutes} min · {t.steps?.length || 0} steps</Body>
+                <Body muted style={{ fontSize: 12 }}>{t.category} · {t.estimated_minutes} min · {t.steps?.length || 0} steps{t.kit_slug ? ` · kit: ${t.kit_slug}` : ""}</Body>
               </View>
               <View style={{ flexDirection: "row", gap: 6 }}>
                 <Button title="Edit" variant="outline" onPress={() => openEdit(t)} />

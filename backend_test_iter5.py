@@ -9,7 +9,7 @@ from datetime import datetime, timezone, timedelta
 
 import requests
 
-BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://love-moments-42.preview.emergentagent.com").rstrip("/")
+BASE = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://kamoraa-bond--8sb141gy.preview.emergentagent.com").rstrip("/")
 API = f"{BASE}/api"
 
 A_EMAIL = "partnera@kamoraa.com"

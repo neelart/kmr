@@ -58,3 +58,19 @@ Couples wellness platform: guided card experiences, daily ideas, couple games, s
 - Frontend: `/coach` (streaming chat, suggestions, clear history), `/ideas` (Date ideas + Love Task generator → Save & start today → `/task/{id}`), Home "Ask Kamoraa" card
 ## Backlog
 - Task Kit upsell (P2), Story Mode board games (P3), WebSockets for chat/task sync (P1), server.py modularization (P1)
+
+## Story Mode Games — added
+- `/story/snakes` (Love Ladders) & `/story/ludo` (Love Ludo, 2 tokens each): pass-and-play, Sweet/Flirty/Spicy intensity, challenge modal on every landing
+- `routers/games.py`: `GET /api/games/challenges?intensity`, admin CRUD `/api/admin/game-challenges` (60 seeded, `game_challenges` collection); admin page `/admin/game-challenges`
+## Weekly Check-in — added
+- `routers/weekly_checkin.py`: `GET /api/ai/weekly-checkin` lazily generates one Gemini reflection per couple per ISO week (`weekly_checkins` unique owner+week) + private tip per partner; pushes notification (kind checkin) + coach chat message; no quota use
+- Home `WeeklyCheckinCard` (src/weekly-checkin-card.tsx) with bottom-sheet details
+
+## Dec 2026 update — Home hero, real-time, Task Kits, cleanup
+- **Credentials**: he@kamoraa.com / she@kamoraa.com (demo couple), admin@kamora.com (username `Admin`) — all `Admin@1k`
+- **Home hero** (`src/love-hero.tsx`): Relationship Score ring (0-100, 5 parts: Love tasks 30, Conversations 20, Time together 25, Memories 15, Growth 10; weekly delta; breakdown sheet) + "Day X together" counter from couple `met_on` (either partner sets; partner notified; milestones)
+  - `GET /api/couples/score`, `PATCH /api/couples/met-on {met_on}`; `daily_presence` collection counts app opens
+- **Real-time**: WebSocket `/api/ws?token=` (`routers/realtime.py`) — events chat, task, typing, presence, couple, kit_unlocked. Frontend singleton `src/realtime.ts` (`useRealtime`). Chat shows live/online/typing + day separators; task detail syncs instantly; polling only as fallback when socket is down
+- **Task Kits** (`routers/task_kits.py`): 3 seeded kits × 5 tasks (`task_kits`, `love_tasks.kit_slug`), unlock per couple (`couples.unlocked_kits`) via Razorpay (mock when no keys) or Stripe; kit tasks hidden from daily pick/list until owned (403 otherwise). Screens `/kits`, `/kits/[slug]`; Store banner; admin `/admin/task-kits`; admin tasks get "Kit slug" field
+- **Cleanup**: couples + tasks + analytics endpoints moved from server.py to `routers/couples.py`, `routers/tasks.py`
+- Login screen auto-routes admin accounts to the admin panel

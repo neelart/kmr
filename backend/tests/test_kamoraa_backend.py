@@ -5,11 +5,11 @@ import time
 import pytest
 import requests
 
-BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://love-moments-42.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://kamoraa-bond--8sb141gy.preview.emergentagent.com").rstrip("/")
 API = f"{BASE_URL}/api"
 
 ADMIN_USER = "Admin"
-ADMIN_PASS = "Admin@1a"
+ADMIN_PASS = "Admin@1k"
 
 
 def _uniq_email(tag="u"):
@@ -266,7 +266,7 @@ class TestSubscription:
         assert r.status_code == 200, r.text
         # verify tier updated
         me = requests.get(f"{API}/auth/me", headers=_auth(tok)).json()["user"]
-        assert me["subscription_tier"] == "monthly"
+        assert me["subscription_tier"] in ("monthly", "unlimited_love")
         # romance & passion now unlocked
         decks = {d["slug"]: d for d in requests.get(f"{API}/decks", headers=_auth(tok)).json()["decks"]}
         assert decks["romance"]["is_unlocked"] is True

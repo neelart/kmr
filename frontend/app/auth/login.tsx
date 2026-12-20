@@ -7,7 +7,7 @@ import { Heading, Body, Label, Button } from "../../src/ui";
 import { formatApiError } from "../../src/api";
 
 export default function Login() {
-  const { login, theme } = useAuth();
+  const { login, adminLogin, theme } = useAuth();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,7 +23,13 @@ export default function Login() {
       if (!u.couple_id) router.replace("/auth/link-partner");
       else router.replace("/(tabs)");
     } catch (e) {
-      setErr(formatApiError(e));
+      const msg = formatApiError(e);
+      if (msg === "Use admin login") {
+        // Admin used the regular sign-in screen — take them straight to the admin panel
+        try { await adminLogin(email.trim().toLowerCase(), password); router.replace("/admin/dashboard" as any); return; }
+        catch (e2) { setErr(formatApiError(e2)); return; }
+      }
+      setErr(msg);
     } finally {
       setLoading(false);
     }

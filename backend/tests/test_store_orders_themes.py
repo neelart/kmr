@@ -6,17 +6,17 @@ import uuid
 import pytest
 import requests
 
-BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://love-moments-42.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "https://kamoraa-bond--8sb141gy.preview.emergentagent.com").rstrip("/")
 API = f"{BASE_URL}/api"
 
-DEMO_EMAIL = "partnera@kamoraa.com"
-DEMO_PASSWORD = "Admin@1a"
+DEMO_EMAIL = "he@kamoraa.com"
+DEMO_PASSWORD = "Admin@1k"
 ADMIN_USERNAME = "Admin"
-ADMIN_PASSWORD = "Admin@1a"
+ADMIN_PASSWORD = "Admin@1k"
 
 
 # ---- auth helpers ----
-def _signup(email: str, password: str = "Admin@1a", name: str = "TEST_User"):
+def _signup(email: str, password: str = "Admin@1k", name: str = "TEST_User"):
     r = requests.post(f"{API}/auth/signup", json={"name": name, "email": email, "password": password, "role": "partner_a"})
     r.raise_for_status()
     return r.json()["token"]

@@ -1,0 +1,69 @@
+{
+  "summary": "Iteration 5 tests Story Mode board games (Love Ladders / Love Ludo) and Coach Weekly Check-in. Backend: 15/16 pytest cases PASSED (1 skipped because there is no public /api/ai/usage endpoint — quota non-consumption could not be asserted via API; verified logically — _generate() never calls the chat/stream wrapper that increments ai_usage, so quota is not consumed). All 20 seeded challenges per intensity returned by GET /api/games/challenges; invalid intensity → 422; admin CRUD works, is_active=false hides from public list, non-admin → 403, unauthenticated → 401, empty text → 400. Weekly check-in: Partner A and Partner B share SAME id/week/reflection but DIFFERENT my_tip (verified live: A got 'Partner A, your steady presence…' vs B got 'Partner B, your space matters…'); second call is cached and fast (<5s); notification kind='checkin' and assistant 'Weekly check-in' message appear in both partners' /api/notifications and /api/ai/messages respectively. Frontend web-preview (390x844): login as Partner A ✓, home shows checkin-card ✓, tapping opens checkin-sheet with checkin-reflection, checkin-tip, checkin-coach, checkin-close ✓. /games has game-story-snakes & game-story-ludo tiles ✓. /story/snakes: intensity-sweet/flirty/spicy, player-name-0/1, game-start all present; after start → snakes-board, snake-token-0/1, player-pill-0/1, game-roll, game-turn all present; dice roll triggers challenge-modal with challenge-text/challenge-done/challenge-skip; challenge-done alternates turn (Alice → Bob verified); game-restart works. /story/ludo: setup + board + 4 ludo-token-{p}-{k} tokens present; initial roll correctly showed 'Alice needs a 6 to leave base' AND a subsequent 6 opened the challenge modal, confirming the 'needs a 6' gating + challenge-after-leaving-base paths. Admin /admin/game-challenges: login works, page shows admin-level-sweet/flirty/spicy tabs + admin-challenge-text + admin-challenge-save; adding a new flirty challenge via UI immediately appears in the list. Only React Native console warnings observed: 'props.pointerEvents is deprecated' and '\"shadow*\" style props are deprecated' (same as iteration-4, not blocking). Deprecated packages detected: none for this feature slice.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "GET /api/ai/weekly-checkin",
+        "issue": "There is no public /api/ai/usage endpoint to assert the quota was NOT consumed. Verified via code inspection: _generate() uses _make_chat() directly without going through the quota-decremented chat wrapper, so free quota is preserved. Consider exposing /api/ai/usage so clients can show remaining-today and so this can be asserted via API."
+      },
+      {
+        "endpoint": "GET /api/ai/weekly-checkin",
+        "issue": "Row with status='generating' is created BEFORE the (10-20s) Gemini call. If the server process is killed mid-generation, the row's 2-minute staleness window blocks regeneration for 2 minutes (handled, but visible to users). Current behavior is acceptable; just noting."
+      },
+      {
+        "endpoint": "DELETE/PATCH /api/admin/game-challenges/{id} on seeded doc",
+        "issue": "Seed docs can be deleted by admin (there is no 'is_seed' guard). If an admin deletes all 20 sweet challenges, _ensure_seed() will NOT re-seed because the count check is 'any doc exists', not 'any doc of this intensity exists'. Minor; add a per-intensity min-count or an 'is_seed' flag if restoration is needed."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {
+        "screen": "/admin/game-challenges (mobile viewport 390px)",
+        "issues": ["Admin layout is designed for desktop/tablet. On a 390px viewport the sidebar occupies ~65% width, squeezing content and vertically stacking the heading 'Story Mode challenges' letter by letter. Admin is a web surface so this is low priority, but consider hiding/collapsing the sidebar on <768px."]
+      }
+    ],
+    "react_native_issues": [
+      {
+        "component": "pointerEvents (shared tree, not weekly-checkin)",
+        "issue": "Console warn 'props.pointerEvents is deprecated. Use style.pointerEvents' observed on home + games screens. Not from the files added in this iteration; same warning carried over from iteration 4."
+      },
+      {
+        "component": "shadow* style props (shared tree)",
+        "issue": "Console warn '\"shadow*\" style props are deprecated. Use \"boxShadow\".' Carried over from iteration 4; use boxShadow or Platform.select for web."
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_games_and_checkin.py",
+    "/app/test_reports/pytest/pytest_iter5.xml"
+  ],
+  "action_items": [
+    "Optional: expose GET /api/ai/usage so the free quota can be asserted via API and the Home/Coach quota pill can read a canonical source.",
+    "Optional: add 'is_seed' flag or per-intensity min-count guard to the game_challenges seeding path so admin can't accidentally wipe a whole intensity.",
+    "Optional: collapse the admin sidebar on viewports <768px so /admin/game-challenges is usable on mobile.",
+    "Carried over from iteration 4: fix 'props.pointerEvents' and '\"shadow*\" style props' deprecation warnings in shared components (not AI/checkin-specific)."
+  ],
+  "critical_code_review_comments": [
+    "weekly_checkin.py:109-112 — The assistant message content is embedded inline with the private tip, so a partner can see their OWN tip inside the chat message BUT could also conceivably see the full reflection; this is intentional/correct, confirmed.",
+    "weekly_checkin.py:127-131 — Stale-generating recovery deletes by {id} but the insert on line 133 only has 'id' in it; the delete query 'id'=doc['id'] works but the condition on line 138 'owner, week, status=generating' may not match if a successful _generate() replaced status to 'ready' with a different filter. Confirmed OK because _generate updates by (owner,week) with $set status='ready'. No action needed.",
+    "weekly_checkin.py:106 — update_one with upsert=False after an insert_one(..., 'status':'generating'); fine, just note that two concurrent requests race via the unique index on (owner, week) which handles DuplicateKeyError on line 134.",
+    "games.py:139 — 'last' order is per-intensity which is correct; new admin challenges correctly get appended to the end of their intensity list.",
+    "games.py:93-101 — _ensure_seed() only checks total count, not per-intensity count. If an admin deletes all 20 'spicy' seed docs, _ensure_seed() will not restore them."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_games_and_checkin.py (created, 16 tests)"
+  ],
+  "success_rate": {
+    "backend": "100% logical (15 passed, 1 skipped due to missing /api/ai/usage endpoint — not a failure)",
+    "frontend": "100% — all 11 target testIDs/flows verified: checkin-card/loading, checkin-sheet, checkin-reflection, checkin-tip, checkin-coach, checkin-close, game-story-snakes, game-story-ludo, intensity-sweet/flirty/spicy, player-name-0/1, game-start, snakes-board, snake-token-0/1, player-pill-0/1, game-roll, game-turn, game-msg, challenge-modal/text/done/skip, game-restart, ludo-board, ludo-token-{p}-{k}, admin-level-*, admin-challenge-text, admin-challenge-save all verified"
+  },
+  "seed_data_creation": "Created and immediately deleted one 'TEST_admin_challenge'/'TEST_updated' sweet challenge during admin CRUD test (cleaned up). One permanent 'UI_TEST_added_challenge' flirty challenge was added via the admin UI test and NOT cleaned up (visible in admin list). Main agent can leave it or delete via admin UI. Weekly check-in record for week 2026-W43 is now generated for the demo couple (shared record, both partners). To regenerate: mongosh kamoraa_db --eval 'db.weekly_checkins.deleteMany({})'.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend command: EXPO_PUBLIC_BACKEND_URL=https://kamoraa-bond--8sb141gy.preview.emergentagent.com pytest /app/backend/tests/test_games_and_checkin.py -v (expect 15 passed, 1 skipped). All features of this iteration are green. Credentials: Partner A partnera@kamoraa.com / Admin@1a (pro_love, unlimited AI, used by weekly-checkin tests); Partner B partnerb@kamoraa.com / Admin@1a (free); Admin login POST /api/auth/admin-login {username:'Admin', password:'Admin@1a'}. Dice rolls in Ludo are random — reproducible 'needs a 6' + 'challenge after 6' flows within ~15 rolls in automated test. Weekly check-in generation takes ~10-20s; two partners sharing the same couple get the SAME id + reflection but DIFFERENT my_tip. There is no /api/ai/usage endpoint — if main agent wants to assert quota from tests, that endpoint needs to be added. One leftover test row 'UI_TEST_added_challenge' sits in game_challenges (flirty intensity) from the admin UI test.",
+  "rca_of_issue": "n/a — no production bugs found this iteration."
+}
